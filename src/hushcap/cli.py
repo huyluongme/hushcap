@@ -1,4 +1,4 @@
-"""Command line interface: `hushcap [run]`, `hushcap download`, `hushcap models`."""
+"""Command line interface: `hushcap [run]`, `hushcap download`, `hushcap models`, `hushcap devices`."""
 
 from __future__ import annotations
 
@@ -6,34 +6,40 @@ import argparse
 import queue
 import sys
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 from hushcap import __version__
-from hushcap.engine import CaptionEngine, EngineConfig
+from hushcap import settings as settings_store
+from hushcap.app import CaptureSession, SessionOptions
+from hushcap.engine import EngineConfig
 from hushcap.models import MODELS, RECOGNIZER, REQUIRED, download, load_offline, load_vad, missing_models, models_dir
 
-COMMANDS = ("run", "download", "models")
+COMMANDS = ("run", "download", "models", "devices")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hushcap", description="Private, offline live captions for your desktop audio. "
-                                    "Run without a command to start captioning.")
+                                    "Run without a command to start captioning.",
+        epilog=f"Settings file: {settings_store.settings_path()} (edit them in the window: right-click > Settings)")
     parser.add_argument("--version", action="version", version=f"hushcap {__version__}")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--models-dir", type=Path, default=None,
                         help="model directory (default: $HUSHCAP_MODELS or the per-user data dir)")
     sub = parser.add_subparsers(dest="command")
 
-    run = sub.add_parser("run", parents=[common], help="show live captions (default command)")
+    run = sub.add_parser("run", parents=[common], help="show live captions (default command)",
+                         description="Options given here override the saved settings for this run only.")
     src = run.add_mutually_exclusive_group()
     src.add_argument("--mic", action="store_true", help="caption the microphone instead of system audio")
-    src.add_argument("--file", type=Path, help="replay an audio file in real time (testing; nothing is played)")
+    src.add_argument("--file", type=Path, help="replay a WAV file in real time (testing; nothing is played)")
+    run.add_argument("--device", help="audio device name (see `hushcap devices`)")
     run.add_argument("--console", action="store_true", help="print captions in the terminal instead of a window")
-    run.add_argument("--threads", type=int, default=2, help="CPU threads for speech recognition (default 2)")
-    run.add_argument("--font-size", type=int, default=18)
-    run.add_argument("--opacity", type=float, default=0.88)
-    run.add_argument("--save", type=Path, help="write the final transcript to this file on exit")
+    run.add_argument("--threads", type=int, help="CPU threads for speech recognition")
+    run.add_argument("--font-size", type=int)
+    run.add_argument("--opacity", type=float)
+    run.add_argument("--save", type=Path, help="write the whole transcript to this file on exit (.txt or .srt)")
     run.add_argument("--download", action="store_true",
                      help="download missing models without asking first (for shortcuts and scripts)")
     run.add_argument("--debug", action="store_true", help="print timing and memory statistics on exit")
@@ -48,6 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("download", parents=[common], help="download and verify the models (one-time, ~110 MB)")
     sub.add_parser("models", parents=[common], help="show models, licenses and install status")
+    sub.add_parser("devices", help="list audio devices usable with --device")
     return parser
 
 
@@ -56,6 +63,8 @@ def main(argv: list[str] | None = None) -> int:
     if not argv or argv[0] not in (*COMMANDS, "-h", "--help", "--version"):
         argv.insert(0, "run")  # `hushcap --mic` == `hushcap run --mic`
     args = build_parser().parse_args(argv)
+    if args.command == "devices":
+        return cmd_devices()
     root = args.models_dir or models_dir()
     if args.command == "download":
         return cmd_download(root)
@@ -87,32 +96,69 @@ def cmd_download(root: Path) -> int:
     return 0
 
 
+def cmd_devices() -> int:
+    from hushcap.audio import list_devices
+
+    for kind, title in (("system", "Output devices (caption what they play)"), ("microphone", "Microphones")):
+        print(f"{title}:")
+        for name in list_devices(kind):
+            print(f"  {name}")
+    print('\nuse:  hushcap --device "<name>"   (add --mic for a microphone)')
+    return 0
+
+
+def effective_settings(args: argparse.Namespace) -> settings_store.Settings:
+    """Saved settings with this run's command-line overrides applied (not saved)."""
+    s = settings_store.load()
+    overrides = {
+        "source": "microphone" if args.mic else None,
+        "device": args.device,
+        "threads": args.threads,
+        "font_size": args.font_size,
+        "opacity": args.opacity,
+    }
+    return replace(s, **{k: v for k, v in overrides.items() if v is not None}).validated()
+
+
 def cmd_run(args: argparse.Namespace, root: Path) -> int:
     missing = missing_models(root)
     if missing and args.console and not args.download:
         print(f"missing models: {', '.join(m.key for m in missing)}\nrun:  hushcap download", file=sys.stderr)
         return 2
 
+    settings = effective_settings(args)
     messages: queue.Queue = queue.Queue()
-    stop = threading.Event()
     consent = threading.Event()  # the window sets it when the user agrees to download models
+    options = SessionOptions(
+        source=settings.source, device=settings.device, file=args.file,
+        save_transcripts=settings.save_transcripts, transcript_dir=settings.transcript_path(),
+        write_srt=settings.write_srt, save_on_exit=args.save, debug=args.debug)
     config = EngineConfig(max_phrase=args.max_phrase, context=args.context, step=args.step)
-    worker = threading.Thread(target=_capture, args=(args, root, config, messages, stop, consent), daemon=True)
-    worker.start()
+
+    from hushcap import audio
+
+    def prepare(session: CaptureSession):
+        if not _download_with_consent(root, session, consent, ask=not args.download):
+            return None
+        session.messages.put(("status", "loading models..."))
+        return load_offline(MODELS[RECOGNIZER], root, settings.threads), load_vad(root)
+
+    session = CaptureSession(options, messages, prepare=prepare, open_source=audio.open_source,
+                             open_file=audio.file_replay, config=config)
+    session.start()
 
     from hushcap import ui
 
     if args.console:
-        code = ui.run_console(messages, stop)
+        code = ui.run_console(session, messages)
     else:
-        code = ui.run_window(messages, stop, consent, font_size=args.font_size, opacity=args.opacity)
-    stop.set()
-    worker.join(timeout=5)
+        code = ui.CaptionWindow(session, messages, settings, consent).run()
+    session.stop()
+    session.join(timeout=10)
     return code
 
 
-def _download_with_consent(root: Path, messages: queue.Queue, stop: threading.Event,
-                           consent: threading.Event, ask: bool = True) -> bool:
+def _download_with_consent(root: Path, session: CaptureSession, consent: threading.Event, ask: bool = True) -> bool:
     """First run in the window: ask before touching the network. Returns False if the user quit."""
     missing = missing_models(root)
     if not missing:
@@ -120,76 +166,12 @@ def _download_with_consent(root: Path, messages: queue.Queue, stop: threading.Ev
     if ask:
         total = sum(m.size_mb for m in missing)
         names = "; ".join(f"{m.title.split(' (')[0]} ({m.license.split(',')[0]})" for m in missing)
-        messages.put(("need_models",
-                      f"hushcap needs to download its speech models once ({total} MB from GitHub). "
-                      f"After that it works fully offline.\nModels: {names}.\nSaved to: {root}"))
+        session.messages.put(("need_models",
+                              f"hushcap needs to download its speech models once ({total} MB from GitHub). "
+                              f"After that it works fully offline.\nModels: {names}.\nSaved to: {root}"))
         consent.wait()
-        if stop.is_set():
+        if session.stop_event.is_set():
             return False
     for spec in missing:
-        download(spec, root, progress=lambda line: messages.put(("status", line.strip())))
+        download(spec, root, progress=lambda line: session.messages.put(("status", line.strip())))
     return True
-
-
-def _capture(args, root: Path, config: EngineConfig, messages: queue.Queue, stop: threading.Event,
-             consent: threading.Event) -> None:
-    """Capture thread: (first run: download models), load models, pump audio into the engine."""
-    engine = None
-    try:
-        from hushcap import audio
-
-        if not _download_with_consent(root, messages, stop, consent, ask=not args.download):
-            return
-        messages.put(("status", "loading models..."))
-        recognizer = load_offline(MODELS[RECOGNIZER], root, args.threads)
-        engine = CaptionEngine(recognizer, load_vad(root), config=config,
-                               on_update=lambda c: messages.put(("caption", c)))
-        if args.file:
-            source = audio.file_replay(args.file)
-        else:
-            source = audio.microphone() if args.mic else audio.system_audio()
-        messages.put(("status", f"listening to {source.name}..."))
-        sampler = _MemorySampler() if args.debug else None
-        for chunk in source:
-            if stop.is_set():
-                break
-            engine.process(chunk)
-            if sampler:
-                sampler.sample(engine.now)
-        engine.flush()
-        if args.save:
-            args.save.write_text(engine.transcript + "\n", encoding="utf-8")
-        if args.debug:
-            print(f"\n[hushcap] {engine.stats.summary(engine.now)}", file=sys.stderr)
-            if sampler:
-                print(f"[hushcap] {sampler.summary()}", file=sys.stderr)
-        messages.put(("done", None))
-    except Exception as e:  # report instead of dying silently in a thread
-        messages.put(("error", f"{type(e).__name__}: {e}"))
-    finally:
-        if engine:
-            engine.close()
-
-
-class _MemorySampler:
-    """Resident memory once per second of audio (needs psutil: pip install hushcap[stats])."""
-
-    def __init__(self) -> None:
-        try:
-            import psutil
-            self._proc = psutil.Process()
-        except ImportError:
-            self._proc = None
-        self._values: list[float] = []
-        self._next = 0.0
-
-    def sample(self, now: float) -> None:
-        if self._proc and now >= self._next:
-            self._values.append(self._proc.memory_info().rss / 2**20)
-            self._next = now + 1.0
-
-    def summary(self) -> str:
-        if not self._values:
-            return "memory: install psutil for memory statistics"
-        avg = sum(self._values) / len(self._values)
-        return f"memory while running: avg {avg:.0f} MB, max {max(self._values):.0f} MB"

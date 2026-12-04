@@ -1,0 +1,127 @@
+"""User settings, stored as JSON in the per-user config directory.
+
+Unknown keys are ignored and invalid values fall back to defaults, so a hand-edited or older
+settings file can never stop the app from starting.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+from dataclasses import asdict, dataclass, fields, replace
+from pathlib import Path
+
+CHOICES = {
+    "source": ("system", "microphone"),
+    "position": ("top", "bottom"),
+    "theme": ("dark", "light"),
+}
+RANGES = {
+    "font_size": (8, 72),
+    "lines": (1, 12),
+    "opacity": (0.3, 1.0),
+    "threads": (1, 16),
+}
+
+
+@dataclass
+class Settings:
+    source: str = "system"  # "system" (what the computer plays) or "microphone"
+    device: str = ""  # device name; "" = the system default device
+    font_size: int = 18
+    lines: int = 3  # visible caption lines (sets the window height)
+    opacity: float = 0.9
+    position: str = "top"  # where a new window opens: "top" or "bottom" of the screen
+    theme: str = "dark"
+    show_tentative: bool = True  # show the newest, still-changing words in gray
+    always_on_top: bool = True
+    threads: int = 2  # CPU threads for speech recognition
+    save_transcripts: bool = False  # write finalized captions to a file (off by default: privacy)
+    transcript_dir: str = ""  # "" = default_transcript_dir()
+    write_srt: bool = False  # also write a .srt subtitle file next to the .txt
+    geometry: str = ""  # last window geometry "WxH+X+Y" ("" = place by `position`)
+
+    def validated(self) -> Settings:
+        s = replace(self)
+        defaults = Settings()
+        for name, allowed in CHOICES.items():
+            if getattr(s, name) not in allowed:
+                setattr(s, name, getattr(defaults, name))
+        for name, (lo, hi) in RANGES.items():
+            setattr(s, name, type(getattr(defaults, name))(min(max(getattr(s, name), lo), hi)))
+        return s
+
+    def transcript_path(self) -> Path:
+        return Path(self.transcript_dir).expanduser() if self.transcript_dir else default_transcript_dir()
+
+
+def config_dir() -> Path:
+    """$HUSHCAP_CONFIG, else the platform's per-user config directory."""
+    env = os.environ.get("HUSHCAP_CONFIG")
+    if env:
+        return Path(env).expanduser()
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / "hushcap"
+
+
+def settings_path() -> Path:
+    return config_dir() / "settings.json"
+
+
+def default_transcript_dir() -> Path:
+    docs = Path.home() / "Documents"
+    return (docs if docs.is_dir() else Path.home()) / "hushcap"
+
+
+def _valid_type(value, default) -> bool:
+    if isinstance(default, bool):
+        return isinstance(value, bool)
+    if isinstance(default, int):
+        return isinstance(value, int) and not isinstance(value, bool)
+    if isinstance(default, float):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, str)
+
+
+def load(path: Path | None = None) -> Settings:
+    path = path or settings_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))  # tolerate a BOM (e.g. Notepad)
+    except (OSError, ValueError):
+        return Settings()
+    settings = Settings()
+    if isinstance(data, dict):
+        for f in fields(Settings):
+            value = data.get(f.name)
+            if value is not None and _valid_type(value, getattr(settings, f.name)):
+                default = getattr(settings, f.name)
+                setattr(settings, f.name, float(value) if isinstance(default, float) else value)
+    return settings.validated()
+
+
+def save(settings: Settings, path: Path | None = None) -> Path:
+    """Write atomically (temp file + rename), so a crash never leaves a truncated file."""
+    path = path or settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".settings-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(asdict(settings.validated()), f, indent=2)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    return path
+
+
+def update(path: Path | None = None, **changes) -> Settings:
+    """Re-read the file, apply `changes`, save. Used for small updates such as the window geometry."""
+    settings = replace(load(path), **changes)
+    save(settings, path)
+    return settings

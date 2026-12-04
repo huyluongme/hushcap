@@ -28,6 +28,7 @@ DIGITS = dict(zip("0123456789", ["zero", "one", "two", "three", "four", "five", 
 
 
 def normalize(text: str) -> list[str]:
+    text = re.sub(r"^\[\d\d:\d\d:\d\d\] ", "", text, flags=re.M)  # transcript timestamps
     text = re.sub(r"<[^>]+>", " ", text).lower().replace("-", " ")
     words = [DIGITS.get(w, w) for w in re.sub(r"[^a-z0-9' ]", " ", text).split()]
     return [w for w in words if w not in FILLERS]
@@ -42,7 +43,9 @@ def edit_distance(ref: list[str], hyp: list[str]) -> int:
     return row[-1]
 
 
-def fetch_edacc(out: Path, max_seconds: float = 30.0) -> tuple[Path, Path]:
+def fetch_edacc(out: Path, max_seconds: float = 30.0, per_speaker: int = 12) -> tuple[Path, Path]:
+    """The benchmark set: the first `per_speaker` usable utterances (>= 7 words) of each speaker,
+    minus clips longer than `max_seconds` (a few EDACC segments are mis-aligned). 27 clips, 569 words."""
     import numpy as np
 
     from hushcap.audio import SAMPLE_RATE, read_wav, resample, write_wav
@@ -59,11 +62,14 @@ def fetch_edacc(out: Path, max_seconds: float = 30.0) -> tuple[Path, Path]:
         offset += 100
         if offset >= page["num_rows_total"]:
             break
-    pieces, texts, rate = [], [], SAMPLE_RATE
+    pieces, texts, rate, taken = [], [], SAMPLE_RATE, {}
     for row in rows:
         words = re.sub(r"<[^>]+>", " ", row["text"]).split()
         if "IGNORE_TIME_SEGMENT_IN_SCORING" in row["text"] or len(words) < 7:
             continue
+        if taken.get(row["speaker"], 0) >= per_speaker:
+            continue
+        taken[row["speaker"]] = taken.get(row["speaker"], 0) + 1
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             tmp.write(urllib.request.urlopen(row["audio"][0]["src"], timeout=60).read())
         audio, sr = read_wav(tmp.name)

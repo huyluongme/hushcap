@@ -62,10 +62,11 @@ def silence(seconds: float) -> np.ndarray:
     return np.zeros(int(seconds * SAMPLE_RATE), np.float32)
 
 
-def run_engine(audio: np.ndarray, **cfg):
+def run_engine(audio: np.ndarray, finals: list | None = None, **cfg):
     updates = []
+    on_final = (lambda text, start, end: finals.append((text, start, end))) if finals is not None else None
     engine = CaptionEngine(FakeOfflineRecognizer(), FakeVad(), config=EngineConfig(**cfg),
-                           on_update=updates.append)
+                           on_update=updates.append, on_final=on_final)
     for i in range(0, len(audio), CHUNK):
         engine.process(audio[i : i + CHUNK])
     engine.flush()
@@ -80,7 +81,8 @@ def words(first: int, last: int) -> str:
 def test_single_phrase_is_transcribed_exactly():
     engine, updates = run_engine(np.concatenate([silence(0.5), speech(1, 8), silence(1.0)]))
     assert engine.transcript == words(1, 8)
-    assert updates[-1].settled == words(1, 8) and updates[-1].tentative == ""
+    assert any(u.live for u in updates)  # text was shown before it became final
+    assert updates[-1] == ("", "")  # once final, nothing is left in the live part
 
 
 def test_long_phrase_is_split_without_lost_or_repeated_words():
@@ -106,6 +108,18 @@ def test_very_short_utterance_is_not_lost():
     blip = np.full(int(0.25 * SAMPLE_RATE), 7 / 1000, np.float32)
     engine, _ = run_engine(np.concatenate([silence(0.3), blip, silence(1.5), speech(1, 3), silence(1.0)]))
     assert engine.history == ["w7", words(1, 3)]
+
+
+def test_on_final_reports_segments_with_audio_times():
+    finals: list = []
+    audio = np.concatenate([silence(0.5), speech(1, 30), silence(1.0)])  # 12 s of speech -> splits
+    engine, _ = run_engine(audio, finals=finals, max_phrase=4.0)
+    assert [t for t, _, _ in finals] == engine.history
+    assert " ".join(engine.history) == words(1, 30)
+    for (_, start, end), (_, next_start, _) in zip(finals, finals[1:]):
+        assert start <= end < next_start
+    assert abs(finals[0][1] - 0.5) < 0.05  # first word starts at 0.5 s
+    assert abs(finals[-1][2] - (0.5 + 29 * 0.4)) < 0.05  # last word starts at 12.1 s
 
 
 def test_tentative_words_appear_while_speaking():

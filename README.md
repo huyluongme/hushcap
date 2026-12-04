@@ -63,19 +63,58 @@ Requires Python 3.9 or newer.
 
 ## Usage
 
+Start `hushcap` (or `hushcap.exe`) and **right-click the caption bar** for everything else:
+pause, audio source, saving transcripts, clearing the display, always-on-top, settings and quit.
+
+| Key | Action |
+|---|---|
+| Space | pause / resume (pausing releases the audio device) |
+| Ctrl + / Ctrl − | larger / smaller text |
+| Ctrl+S | save the transcript of this session (.txt with times, or .srt) |
+| Ctrl+L | clear the display (transcripts are not affected) |
+| Ctrl+, | settings |
+| End | scroll back to the newest captions after reading older ones |
+| Esc | quit |
+
+The status line at the bottom shows what hushcap is listening to, whether it is paused, and
+**● REC** while a transcript is being written.
+
+### Settings
+
+Right-click → *Settings…* lets you choose the audio source and device, font size, number of lines,
+opacity, light/dark theme, where a new window opens, whether to show the still-changing gray words,
+always-on-top, transcript saving and CPU threads. They are stored in `settings.json`
+(`%APPDATA%\hushcap` on Windows, `~/.config/hushcap` on Linux; `hushcap --help` prints the path).
+The window also remembers its last position and size.
+
+### Transcripts
+
+Off by default. When *Save transcripts automatically* is on, every session gets its own file in
+`Documents/hushcap` (configurable), e.g. `hushcap-2026-12-04_14-30-05.txt`:
+
+```
+[14:30:05] Thanks everyone for joining.
+[14:30:09] Before we start, a quick update on the release.
+```
+
+Optionally a matching `.srt` subtitle file is written too. Only finalized captions are saved —
+never audio. Recording a conversation may require the consent of the people in it.
+
+### Command line
+
 ```bash
 hushcap                       # caption what the computer is playing
 hushcap --mic                 # caption the microphone
+hushcap devices               # list audio devices; then: hushcap --device "<name>"
 hushcap --console             # print captions in the terminal instead of a window
-hushcap --save meeting.txt    # also write the final transcript to a file on exit
+hushcap --save meeting.srt    # write the whole transcript when hushcap exits (.txt or .srt)
 hushcap models                # show models, licenses and install status
 hushcap --download            # first run: download models without asking (for shortcuts/scripts)
 hushcap --help
 ```
 
-With the Windows app, use `hushcap-cli.exe` for these options, or add them to a shortcut to `hushcap.exe`.
-
-Press **Esc** in the caption window to quit.
+Command-line options override the saved settings for that run only. With the Windows app, use
+`hushcap-cli.exe` for these options, or add them to a shortcut to `hushcap.exe`.
 
 ## How it works
 
@@ -141,7 +180,10 @@ The engine tests use synthetic audio and a fake recognizer, so they need no mode
 | `hushcap/models.py` | model registry, verified download, loading |
 | `hushcap/audio.py` | system audio, microphone and file sources |
 | `hushcap/text.py` | token → word grouping and text stitching helpers |
-| `hushcap/ui.py` | caption window (Tk) and console output |
+| `hushcap/app.py` | capture session thread: source, pause/resume, switching, transcripts |
+| `hushcap/settings.py` | settings file (validated, atomic writes) |
+| `hushcap/transcript.py` | .txt / .srt transcript writing |
+| `hushcap/ui.py` | caption window (Tk: menu, settings dialog, status line, scrollback) and console output |
 | `hushcap/cli.py` | command line interface |
 
 Contributions that add models must use a well-known open license, checked on the original upstream

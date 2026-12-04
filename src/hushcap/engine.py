@@ -37,11 +37,12 @@ class EngineConfig:
     context: float = 1.5  # committed audio re-fed as left context after a split (s)
     preroll: float = 0.4  # audio kept before speech so word onsets are not clipped (s)
     min_phrase: float = 0.7  # do not transcribe an open phrase shorter than this (s)
-    history_segments: int = 40  # finalized segments included in each update
 
 
 class Caption(NamedTuple):
-    settled: str  # final or high-confidence text
+    """What is on screen *after* the finalized history (finals arrive separately via `on_final`)."""
+
+    live: str  # settled-but-not-final text: phrases awaiting their final pass + the open phrase
     tentative: str  # newest words, may still change
 
 
@@ -99,19 +100,24 @@ class _Decoder(threading.Thread):
 
 
 class CaptionEngine:
-    """Feed it 100 ms chunks with `process()`; it calls `on_update(Caption)` when the text changes.
+    """Feed it 100 ms chunks with `process()`.
+
+    * `on_final(text, start, end)` is called once per finalized segment (start/end: seconds of audio);
+    * `on_update(Caption)` is called whenever the not-yet-final text on screen changes.
 
     `recognizer` is a sherpa-onnx OfflineRecognizer (or anything with the same create_stream /
     decode_stream interface); `vad` a sherpa-onnx VoiceActivityDetector."""
 
     def __init__(self, recognizer, vad, config: EngineConfig | None = None,
-                 on_update: Callable[[Caption], None] | None = None):
+                 on_update: Callable[[Caption], None] | None = None,
+                 on_final: Callable[[str, float, float], None] | None = None):
         self.cfg = config or EngineConfig()
         self.stats = EngineStats()
         self.history: list[str] = []  # finalized segments
         self.now = 0.0  # seconds of audio processed
         self._vad = vad
         self._on_update = on_update
+        self._on_final = on_final
         self._decoder = _Decoder(recognizer)
         self._decoder.start()
         self._outstanding = 0  # submitted jobs whose result has not been consumed yet
@@ -200,10 +206,12 @@ class CaptionEngine:
     def _last_history(self) -> str:
         return self.history[-1] if self.history else ""
 
-    def _add_history(self, text: str) -> None:
-        text = fix_case(self._last_history(), text.strip())
+    def _add_history(self, words: list[Word]) -> None:
+        text = fix_case(self._last_history(), join(words).strip())
         if text:
             self.history.append(text)
+            if self._on_final:
+                self._on_final(text, words[0].start, words[-1].end)
 
     def _apply_pass(self, job: _Job) -> None:
         if job.pid != self._pid:  # that phrase was closed meanwhile
@@ -224,7 +232,7 @@ class CaptionEngine:
             k += 1
         if not k:
             return
-        self._add_history(join(self._settled[:k]))
+        self._add_history(self._settled[:k])
         cut = self._settled[k].start - 0.08 if k < len(self._settled) else self._settled[k - 1].end + 0.2
         n = int(max(0.0, cut - self._ph_t0) * SAMPLE_RATE)
         ctx = int(self.cfg.context * SAMPLE_RATE)
@@ -238,7 +246,7 @@ class CaptionEngine:
         if job.split:
             words = drop_repeated_word(words, self._last_history(), job.start)
         self._pending.pop(job.pid, None)
-        self._add_history(join(words))
+        self._add_history(words)
 
     def _close_phrase(self) -> None:
         # Also when no pass has run yet (a very short utterance), or it would be lost.
@@ -255,13 +263,13 @@ class CaptionEngine:
         self._left = self._left[:0]
 
     def _emit(self) -> None:
-        segments = self.history[-self.cfg.history_segments:]
+        previous, parts = self._last_history(), []
         for text in [self._pending[k] for k in sorted(self._pending)] + [join(self._settled)]:
             if text:
-                segments.append(fix_case(segments[-1] if segments else "", text))
-        settled = " ".join(segments)
-        tentative = fix_case(settled, join(self._tentative))
-        caption = Caption(settled, tentative)
+                parts.append(fix_case(previous, text))
+                previous = parts[-1]
+        live = " ".join(parts)
+        caption = Caption(live, fix_case(previous, join(self._tentative)))
         if caption != self._shown:
             self._shown = caption
             self.stats.updates += 1

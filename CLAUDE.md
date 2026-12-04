@@ -23,8 +23,11 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Python <py
 | `src/hushcap/models.py` | model registry (`MODELS`, `REQUIRED`), pinned SHA-256, atomic verified download, loaders |
 | `src/hushcap/audio.py` | sources: WASAPI loopback / PulseAudio monitor (`soundcard`), mic, WAV replay (stdlib `wave`) |
 | `src/hushcap/text.py` | token→word grouping, casing fixes, repeated-word removal at splits |
-| `src/hushcap/ui.py` | Tk caption window (first-run consent prompt) and console output |
-| `src/hushcap/cli.py` | argparse CLI: `run` (default), `download`, `models` |
+| `src/hushcap/app.py` | `CaptureSession` thread: owns source + engine + transcript writer; UI talks to it via messages/commands (protocol in the module docstring) |
+| `src/hushcap/settings.py` | `Settings` dataclass in `settings.json` (config dir, `$HUSHCAP_CONFIG`), validated, atomic save, BOM-tolerant |
+| `src/hushcap/transcript.py` | `Segment`, `TranscriptWriter` (.txt with wall-clock times, optional .srt), `write_segments` |
+| `src/hushcap/ui.py` | `CaptionWindow` (Tk: right-click menu, `SettingsDialog`, status line, scrollback, shortcuts, first-run consent prompt) and `run_console` |
+| `src/hushcap/cli.py` | argparse CLI: `run` (default), `download`, `models`, `devices`; CLI options override settings for one run |
 | `packaging/` | PyInstaller entry, icon generator, license collector; `windows/` build script + spec |
 | `tests/` | unit tests; engine tests use synthetic audio + fake recognizer |
 | `tools/eval_wer.py` | EDACC Indian-English WER benchmark (downloads data at run time) |
@@ -54,16 +57,23 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Python <py
   must consent first (`--download` is the explicit opt-in for scripts).
 - Keep Python 3.9 compatible (`from __future__ import annotations`), ruff clean, tests green.
 - Never send keystrokes/mouse input to the user's desktop to test the GUI; use `--download`,
-  `--file` and screenshots instead.
+  `--file`, a small harness that builds `CaptionWindow` with a fake session (and calls
+  `open_settings()` / `menu.post()`), and screenshots of the hushcap window only. Point
+  `HUSHCAP_CONFIG` at a temp dir so the user's real settings are untouched.
+- Transcripts are opt-in (off by default), contain finalized text only (never audio) and the UI
+  shows ● REC while writing.
 - Git: the maintainer reviews first — **do not commit or push unless explicitly asked.**
   Default branch `main`. There is no CI (removed on purpose).
 
 ## Status
 
-- v0.1.0 code is on `main`: engine, CLI, Tk window, verified downloads, tests, eval tool.
+- v0.1.0 is complete on `main`: engine, CLI, Tk window (right-click menu, settings dialog +
+  settings.json, pause/resume, source/device switching, opt-in transcripts .txt/.srt, status line,
+  scrollback, shortcuts, remembered geometry, light theme, DPI awareness), verified downloads,
+  tests, eval tool.
 - Windows app build works (`packaging/windows/`): `hushcap.exe` + `hushcap-cli.exe`, ~38 MB zip,
-  third-party notices included. Unsigned (SmartScreen warning). Release v0.1.0 is published
-  manually on GitHub with the zip + `.sha256` (check the Releases page for the current state).
+  third-party notices included. Unsigned (SmartScreen warning). The GitHub release v0.1.0 is
+  published manually by the maintainer with the zip + `.sha256` (check the Releases page).
 - Known/unresolved: once, unpacking during first-run download stalled in `hushcap.exe` and could not
   be reproduced afterwards; installs are now atomic so a stall cannot leave a broken model.
 

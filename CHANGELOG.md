@@ -9,7 +9,18 @@ First release.
   tentative text, pause-based finalization, long-phrase splitting with left context.
 - Speech recognition with NVIDIA Parakeet-TDT 110M (CC-BY-4.0) and Silero VAD (MIT) via sherpa-onnx.
 - `hushcap download` with pinned SHA-256 verification and safe archive extraction.
-- Caption window (Tk) and console output; `--save` transcript.
+- Caption window (Tk) and console output.
+- Right-click menu: pause/resume, audio source, save transcript, clear display, always on top,
+  settings, quit. Keyboard shortcuts (Space, Ctrl +/-, Ctrl+S, Ctrl+L, Ctrl+, , End, Esc).
+- Settings dialog and `settings.json`: source and device, font size, lines, opacity, theme,
+  window position, gray tentative words, always on top, transcripts, CPU threads.
+  Command-line options override them for one run.
+- Transcripts (opt-in): one file per session with wall-clock times, optional `.srt`; "Save
+  transcript..." for the current session; `--save` writes `.txt` or `.srt` by extension.
+- Status line (listening / paused / ● REC), scrollback with follow-on-End, remembered window
+  position and size, light theme, sharp text on scaled Windows displays.
+- Pausing releases the audio device; switching source or device works while running.
+- `hushcap devices` lists audio devices for `--device`.
 - `tools/eval_wer.py` to reproduce the accuracy benchmark.
 - Windows app: `hushcap.exe` (window) and `hushcap-cli.exe` (console), built with
   `packaging/windows/build.ps1`; ships third-party license notices; no Python needed.

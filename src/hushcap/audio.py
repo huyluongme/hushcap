@@ -14,7 +14,7 @@ CHUNK = SAMPLE_RATE // 10  # 100 ms
 
 
 class AudioSource:
-    """An iterable of audio chunks with a human-readable name."""
+    """An iterable of audio chunks with a human-readable name. `close()` releases the device."""
 
     def __init__(self, name: str, chunks: Iterator[np.ndarray]):
         self.name = name
@@ -23,6 +23,11 @@ class AudioSource:
     def __iter__(self) -> Iterator[np.ndarray]:
         return self._chunks
 
+    def close(self) -> None:
+        close = getattr(self._chunks, "close", None)
+        if close:
+            close()  # runs the generator's `with recorder` exit, releasing the device
+
 
 def _record(device) -> Iterator[np.ndarray]:
     with device.recorder(samplerate=SAMPLE_RATE, channels=1, blocksize=CHUNK) as rec:
@@ -30,21 +35,37 @@ def _record(device) -> Iterator[np.ndarray]:
             yield rec.record(numframes=CHUNK)[:, 0].astype(np.float32)
 
 
-def system_audio() -> AudioSource:
-    """What the computer is playing: WASAPI loopback on Windows,
-    the default sink's monitor source on Linux (PulseAudio / PipeWire)."""
+def _by_name(devices, name: str):
+    return next((d for d in devices if d.name == name), None) if name else None
+
+
+def list_devices(kind: str) -> list[str]:
+    """Names of output devices (kind "system": their audio can be captured) or microphones."""
     import soundcard as sc
 
-    speaker = sc.default_speaker()
-    device = sc.get_microphone(id=str(speaker.name), include_loopback=True)
-    return AudioSource(f"system audio ({speaker.name})", _record(device))
+    devices = sc.all_speakers() if kind == "system" else sc.all_microphones()
+    return [d.name for d in devices]
 
 
-def microphone() -> AudioSource:
+def system_audio(device: str = "") -> AudioSource:
+    """What the computer plays on `device` (default output if empty or not found): WASAPI loopback
+    on Windows, the sink's monitor source on Linux (PulseAudio / PipeWire)."""
     import soundcard as sc
 
-    device = sc.default_microphone()
-    return AudioSource(f"microphone ({device.name})", _record(device))
+    speaker = _by_name(sc.all_speakers(), device) or sc.default_speaker()
+    loopback = sc.get_microphone(id=str(speaker.name), include_loopback=True)
+    return AudioSource(f"system audio ({speaker.name})", _record(loopback))
+
+
+def microphone(device: str = "") -> AudioSource:
+    import soundcard as sc
+
+    mic = _by_name(sc.all_microphones(), device) or sc.default_microphone()
+    return AudioSource(f"microphone ({mic.name})", _record(mic))
+
+
+def open_source(kind: str, device: str = "") -> AudioSource:
+    return microphone(device) if kind == "microphone" else system_audio(device)
 
 
 def resample(audio: np.ndarray, sr: int, target: int = SAMPLE_RATE) -> np.ndarray:
