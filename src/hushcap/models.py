@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -114,8 +115,13 @@ def safe_extract(archive: Path, dest: Path) -> None:
 
 
 def download(spec: ModelSpec, root: Path, progress: Callable[[str], None] = print) -> None:
-    """Download a model, verify its SHA-256, then install it under `root`."""
+    """Download a model, verify its SHA-256, then install it under `root`.
+
+    Installation is atomic: files are unpacked into a temporary directory and moved into place
+    only when complete, so an interrupted run never leaves a half-installed model behind."""
     root.mkdir(parents=True, exist_ok=True)
+    for stale in root.glob("*.part"):  # left over by an interrupted run
+        stale.unlink(missing_ok=True)
     url = f"{RELEASE_URL}/{spec.archive}"
     request = urllib.request.Request(url, headers={"User-Agent": f"hushcap/{__version__}"})
     digest = hashlib.sha256()
@@ -132,13 +138,23 @@ def download(spec: ModelSpec, root: Path, progress: Callable[[str], None] = prin
                 pct = done * 100 // total if total else -1
                 if pct >= 0 and pct // 10 != shown:
                     shown = pct // 10
-                    progress(f"  {spec.key}: {done >> 20} / {total >> 20} MB")
+                    progress(f"downloading {spec.key}: {done / 1e6:.0f} / {total / 1e6:.0f} MB")
+        progress(f"verifying {spec.key}...")
         if digest.hexdigest() != spec.sha256:
             raise IntegrityError(f"{spec.archive}: SHA-256 mismatch - download corrupted or tampered with")
         if spec.dirname is None:
             os.replace(tmp, spec.path(root))
-        else:
-            safe_extract(tmp, root)
+            return
+        progress(f"unpacking {spec.key}...")
+        staging = Path(tempfile.mkdtemp(dir=root, prefix=".unpack-"))
+        try:
+            safe_extract(tmp, staging)
+            final = spec.path(root)
+            if final.exists():  # e.g. an incomplete install from an older version
+                shutil.rmtree(final)
+            os.replace(staging / spec.dirname, final)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
     finally:
         tmp.unlink(missing_ok=True)
 

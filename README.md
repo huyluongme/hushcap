@@ -30,6 +30,18 @@ accented English.
 
 ## Install
 
+### Windows app (no Python needed)
+
+1. Download `hushcap-<version>-windows-x64.zip` from
+   [Releases](https://github.com/huyluongme/hushcap/releases) and unzip it anywhere.
+2. Run **`hushcap.exe`**. On first launch it asks before downloading its speech models (~110 MB);
+   after that it works offline.
+
+The app is not code-signed yet, so Windows SmartScreen may warn on first launch:
+choose *More info → Run anyway*. You can check the download against the `.sha256` file published
+with each release. `hushcap-cli.exe` in the same folder is the command-line version
+(`hushcap-cli --help`).
+
 ### Ubuntu / Debian
 
 ```bash
@@ -39,7 +51,7 @@ hushcap download        # one-time, ~110 MB, verified with SHA-256
 hushcap                 # start captioning system audio
 ```
 
-### Windows
+### From source with Python (Windows / Linux)
 
 ```powershell
 pip install git+https://github.com/huyluongme/hushcap   # or: pipx install ...
@@ -57,8 +69,11 @@ hushcap --mic                 # caption the microphone
 hushcap --console             # print captions in the terminal instead of a window
 hushcap --save meeting.txt    # also write the final transcript to a file on exit
 hushcap models                # show models, licenses and install status
+hushcap --download            # first run: download models without asking (for shortcuts/scripts)
 hushcap --help
 ```
+
+With the Windows app, use `hushcap-cli.exe` for these options, or add them to a shortcut to `hushcap.exe`.
 
 Press **Esc** in the caption window to quit.
 
@@ -132,9 +147,29 @@ The engine tests use synthetic audio and a fake recognizer, so they need no mode
 Contributions that add models must use a well-known open license, checked on the original upstream
 checkpoint (not only on the converted copy).
 
+### Building the Windows app
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
+# or choose the interpreter (python.org Python 3.9+ 64-bit recommended):
+powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Python C:\Path\To\python.exe
+```
+
+The script creates a clean build environment (`.venv-build`), bundles the app with the pinned
+PyInstaller version (`packaging/windows/hushcap.spec`), copies the license texts of every bundled
+component (`packaging/collect_licenses.py`), runs a smoke test and writes:
+
+- `dist\hushcap\` — `hushcap.exe` (window app), `hushcap-cli.exe` (console), `THIRD_PARTY_NOTICES.txt`, `licenses\`
+- `dist\hushcap-<version>-windows-x64.zip` and its `.sha256` — attach both to a GitHub release
+
+The bundle is ~87 MB unpacked (~38 MB zipped). Models are never bundled.
+The icon is drawn by `packaging/make_icon.py`.
+
 ## Licenses
 
-hushcap's source code is released under the [MIT License](LICENSE).
+hushcap's source code is released under the [MIT License](LICENSE). The Windows app additionally
+bundles Python, sherpa-onnx, ONNX Runtime, numpy, soundcard and Tcl/Tk (all permissively licensed);
+their notices ship in `THIRD_PARTY_NOTICES.txt` and the `licenses` folder of every release.
 
 The models are **not** included in this repository. `hushcap download` fetches them from the
 [sherpa-onnx releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models); each keeps its
@@ -145,7 +180,7 @@ original license:
 | Parakeet-TDT 110M speech recognition model | CC-BY-4.0 | [NVIDIA, nvidia/parakeet-tdt_ctc-110m](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m), ONNX conversion by sherpa-onnx |
 | Silero VAD model | MIT | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) |
 | sherpa-onnx (installed by pip) | Apache-2.0 | [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) |
-| numpy, soundcard, soundfile (installed by pip) | BSD-3-Clause | PyPI |
+| numpy, soundcard (installed by pip) | BSD-3-Clause | PyPI |
 
 Speech recognition model: *Parakeet-TDT-CTC 110M* by NVIDIA, licensed under
 [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). The evaluation tool downloads

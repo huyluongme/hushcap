@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import wave
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -53,13 +54,35 @@ def resample(audio: np.ndarray, sr: int, target: int = SAMPLE_RATE) -> np.ndarra
     return np.interp(positions, np.arange(len(audio)), audio).astype(np.float32)
 
 
-def file_replay(path: str | Path, realtime: bool = True, tail_silence: float = 2.0) -> AudioSource:
-    """Replay an audio file as if it were live (for testing and evaluation; nothing is played)."""
-    import soundfile as sf
+_PCM_DTYPES = {1: np.uint8, 2: np.int16, 4: np.int32}
 
-    audio, sr = sf.read(str(path), dtype="float32")
-    if audio.ndim > 1:
-        audio = audio.mean(axis=1)
+
+def read_wav(path: str | Path) -> tuple[np.ndarray, int]:
+    """Read a PCM WAV file (8/16/32-bit, any channel count) as mono float32 in [-1, 1]."""
+    with wave.open(str(path), "rb") as w:
+        width, channels, rate = w.getsampwidth(), w.getnchannels(), w.getframerate()
+        if width not in _PCM_DTYPES:
+            raise ValueError(f"{path}: unsupported WAV sample width ({width * 8}-bit); use 8/16/32-bit PCM")
+        data = np.frombuffer(w.readframes(w.getnframes()), dtype=_PCM_DTYPES[width]).astype(np.float32)
+    if width == 1:  # 8-bit WAV is unsigned
+        data -= 128.0
+    data /= float(2 ** (8 * width - 1))
+    return data.reshape(-1, channels).mean(axis=1), rate
+
+
+def write_wav(path: str | Path, audio: np.ndarray, rate: int) -> None:
+    """Write mono float32 audio as 16-bit PCM WAV."""
+    pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2")
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm.tobytes())
+
+
+def file_replay(path: str | Path, realtime: bool = True, tail_silence: float = 2.0) -> AudioSource:
+    """Replay a WAV file as if it were live (for testing and evaluation; nothing is played)."""
+    audio, sr = read_wav(path)
     audio = np.concatenate([resample(audio, sr), np.zeros(int(SAMPLE_RATE * tail_silence), np.float32)])
 
     def chunks() -> Iterator[np.ndarray]:

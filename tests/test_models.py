@@ -76,3 +76,20 @@ def test_download_rejects_tampered_file(monkeypatch, tmp_path):
     with pytest.raises(IntegrityError):
         models.download(_spec(b"weights"), tmp_path, progress=lambda _: None)
     assert list(tmp_path.iterdir()) == []  # nothing installed, temp file removed
+
+
+def test_download_installs_archive_atomically_and_cleans_up(monkeypatch, tmp_path):
+    archive = tmp_path / "src.tar.bz2"
+    _make_tar(archive, {"m/tokens.txt": b"a 0", "m/test_wavs/0.wav": b"RIFF"})
+    payload = archive.read_bytes()
+    root = tmp_path / "models"
+    root.mkdir()
+    (root / "old.part").write_bytes(b"stale")  # left by an interrupted run
+    (root / "m").mkdir()  # half-installed model from an interrupted older version
+    spec = ModelSpec(key="m", title="m", archive="m.tar.bz2", size_mb=0, license="MIT", dirname="m",
+                     files={"tokens": "tokens.txt"}, sha256=hashlib.sha256(payload).hexdigest())
+    monkeypatch.setattr(models.urllib.request, "urlopen", lambda *a, **k: _FakeResponse(payload))
+    models.download(spec, root, progress=lambda _: None)
+    assert spec.is_installed(root)
+    assert sorted(p.name for p in root.iterdir()) == ["m"]  # no .part, no staging dir
+    assert not (root / "m" / "test_wavs").exists()

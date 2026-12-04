@@ -44,7 +44,8 @@ def edit_distance(ref: list[str], hyp: list[str]) -> int:
 
 def fetch_edacc(out: Path, max_seconds: float = 30.0) -> tuple[Path, Path]:
     import numpy as np
-    import soundfile as sf
+
+    from hushcap.audio import SAMPLE_RATE, read_wav, resample, write_wav
 
     wav, ref = out / "edacc-indian.wav", out / "edacc-indian.txt"
     if wav.exists() and ref.exists():
@@ -58,23 +59,21 @@ def fetch_edacc(out: Path, max_seconds: float = 30.0) -> tuple[Path, Path]:
         offset += 100
         if offset >= page["num_rows_total"]:
             break
-    pieces, texts, rate = [], [], None
+    pieces, texts, rate = [], [], SAMPLE_RATE
     for row in rows:
         words = re.sub(r"<[^>]+>", " ", row["text"]).split()
         if "IGNORE_TIME_SEGMENT_IN_SCORING" in row["text"] or len(words) < 7:
             continue
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             tmp.write(urllib.request.urlopen(row["audio"][0]["src"], timeout=60).read())
-        audio, sr = sf.read(tmp.name, dtype="float32")
+        audio, sr = read_wav(tmp.name)
         Path(tmp.name).unlink()
-        if audio.ndim > 1:
-            audio = audio.mean(axis=1)
         if len(audio) / sr > max_seconds:  # a few EDACC segments are mis-aligned (minutes long)
             continue
-        rate = rate or sr
+        audio = resample(audio, sr, rate)
         pieces += [audio, np.zeros(int(rate * 0.75), np.float32)]
         texts.append(row["text"])
-    sf.write(str(wav), np.concatenate(pieces), rate)
+    write_wav(wav, np.concatenate(pieces), rate)
     ref.write_text(" ".join(texts), encoding="utf-8")
     print(f"prepared {len(texts)} utterances, {sum(len(p) for p in pieces) / rate:.0f} s of audio")
     return wav, ref

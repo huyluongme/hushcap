@@ -11,3 +11,8 @@ First release.
 - `hushcap download` with pinned SHA-256 verification and safe archive extraction.
 - Caption window (Tk) and console output; `--save` transcript.
 - `tools/eval_wer.py` to reproduce the accuracy benchmark.
+- Windows app: `hushcap.exe` (window) and `hushcap-cli.exe` (console), built with
+  `packaging/windows/build.ps1`; ships third-party license notices; no Python needed.
+- First run in the window asks before downloading models; `--download` skips the question.
+- Model installs are atomic (an interrupted download never leaves a half-installed model).
+- WAV files are read with the standard library; the soundfile dependency was removed.

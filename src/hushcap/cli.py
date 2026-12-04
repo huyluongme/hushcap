@@ -34,6 +34,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--font-size", type=int, default=18)
     run.add_argument("--opacity", type=float, default=0.88)
     run.add_argument("--save", type=Path, help="write the final transcript to this file on exit")
+    run.add_argument("--download", action="store_true",
+                     help="download missing models without asking first (for shortcuts and scripts)")
     run.add_argument("--debug", action="store_true", help="print timing and memory statistics on exit")
     tuning = run.add_argument_group("tuning")
     defaults = EngineConfig()
@@ -87,14 +89,15 @@ def cmd_download(root: Path) -> int:
 
 def cmd_run(args: argparse.Namespace, root: Path) -> int:
     missing = missing_models(root)
-    if missing:
+    if missing and args.console and not args.download:
         print(f"missing models: {', '.join(m.key for m in missing)}\nrun:  hushcap download", file=sys.stderr)
         return 2
 
     messages: queue.Queue = queue.Queue()
     stop = threading.Event()
+    consent = threading.Event()  # the window sets it when the user agrees to download models
     config = EngineConfig(max_phrase=args.max_phrase, context=args.context, step=args.step)
-    worker = threading.Thread(target=_capture, args=(args, root, config, messages, stop), daemon=True)
+    worker = threading.Thread(target=_capture, args=(args, root, config, messages, stop, consent), daemon=True)
     worker.start()
 
     from hushcap import ui
@@ -102,18 +105,41 @@ def cmd_run(args: argparse.Namespace, root: Path) -> int:
     if args.console:
         code = ui.run_console(messages, stop)
     else:
-        code = ui.run_window(messages, stop, font_size=args.font_size, opacity=args.opacity)
+        code = ui.run_window(messages, stop, consent, font_size=args.font_size, opacity=args.opacity)
     stop.set()
     worker.join(timeout=5)
     return code
 
 
-def _capture(args, root: Path, config: EngineConfig, messages: queue.Queue, stop: threading.Event) -> None:
-    """Capture thread: load models, pump audio into the engine, report captions."""
+def _download_with_consent(root: Path, messages: queue.Queue, stop: threading.Event,
+                           consent: threading.Event, ask: bool = True) -> bool:
+    """First run in the window: ask before touching the network. Returns False if the user quit."""
+    missing = missing_models(root)
+    if not missing:
+        return True
+    if ask:
+        total = sum(m.size_mb for m in missing)
+        names = "; ".join(f"{m.title.split(' (')[0]} ({m.license.split(',')[0]})" for m in missing)
+        messages.put(("need_models",
+                      f"hushcap needs to download its speech models once ({total} MB from GitHub). "
+                      f"After that it works fully offline.\nModels: {names}.\nSaved to: {root}"))
+        consent.wait()
+        if stop.is_set():
+            return False
+    for spec in missing:
+        download(spec, root, progress=lambda line: messages.put(("status", line.strip())))
+    return True
+
+
+def _capture(args, root: Path, config: EngineConfig, messages: queue.Queue, stop: threading.Event,
+             consent: threading.Event) -> None:
+    """Capture thread: (first run: download models), load models, pump audio into the engine."""
     engine = None
     try:
         from hushcap import audio
 
+        if not _download_with_consent(root, messages, stop, consent, ask=not args.download):
+            return
         messages.put(("status", "loading models..."))
         recognizer = load_offline(MODELS[RECOGNIZER], root, args.threads)
         engine = CaptionEngine(recognizer, load_vad(root), config=config,
