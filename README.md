@@ -1,0 +1,153 @@
+# hushcap
+
+**Private, offline live captions for your desktop audio — on Linux and Windows.**
+
+hushcap puts a caption bar on top of your screen and transcribes whatever your computer is playing
+(meetings, videos, calls) or your microphone. Everything runs on your machine: after a one-time model
+download it never touches the network, so meeting audio and transcripts stay with you.
+
+Words appear as they are spoken and are revised as more context arrives, and it copes well with
+accented English.
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────┐
+│ Thanks everyone for joining. Before we start, a quick update on the release: the │
+│ build passed this morning, so we can ship on Friday if the review goes well. Any │
+│ questions before we move                                                         │
+└──────────────────────────────────────────────────────────────────────────────────┘
+  white = settled text · gray ("Any questions before we move") = newest words, still being revised
+```
+
+## Features
+
+- **Offline and private** — no account, no cloud, no telemetry. Zero network connections while captioning.
+- **Live** — new words appear within about half a second; settled text ~1 s behind the speaker.
+- **Accurate** — NVIDIA Parakeet-TDT 110M speech recognition with punctuation and capitalization.
+- **Light** — ~340 MB RAM, CPU only, no GPU needed.
+- **System audio or microphone** — PipeWire/PulseAudio monitor on Linux, WASAPI loopback on Windows.
+- **Verified downloads** — models are checked against pinned SHA-256 hashes before they are installed.
+- **Open licenses only** — MIT code; models under CC-BY-4.0 and MIT (see [Licenses](#licenses)).
+
+## Install
+
+### Ubuntu / Debian
+
+```bash
+sudo apt install pipx python3-tk libpulse0
+pipx install git+https://github.com/huyluongme/hushcap
+hushcap download        # one-time, ~110 MB, verified with SHA-256
+hushcap                 # start captioning system audio
+```
+
+### Windows
+
+```powershell
+pip install git+https://github.com/huyluongme/hushcap   # or: pipx install ...
+hushcap download
+hushcap
+```
+
+Requires Python 3.9 or newer.
+
+## Usage
+
+```bash
+hushcap                       # caption what the computer is playing
+hushcap --mic                 # caption the microphone
+hushcap --console             # print captions in the terminal instead of a window
+hushcap --save meeting.txt    # also write the final transcript to a file on exit
+hushcap models                # show models, licenses and install status
+hushcap --help
+```
+
+Press **Esc** in the caption window to quit.
+
+## How it works
+
+```
+system audio / mic ──► 100 ms chunks ──► Silero VAD (speech or pause?)
+                                      └─► open-phrase buffer ──► Parakeet-TDT 110M on a background thread
+                                                                 re-transcribes the whole phrase every ~0.25 s
+   words older than 0.5 s ──► settled (white)        newest words ──► tentative (gray)
+   pause ≥ 0.6 s ──► one final pass, phrase committed
+   phrase > 6 s  ──► split at a word boundary, 1.5 s of left context kept
+```
+
+Re-transcribing the whole open phrase (instead of short chunks) keeps accuracy close to offline
+transcription while still updating several times per second. Recognition runs on its own thread, so
+audio capture never stalls. Inference uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
+(ONNX Runtime) on the CPU.
+
+## Accuracy and resources
+
+Measured on 27 utterances (569 words, 3 speakers) of Indian-accented conversational English from the
+[EDACC](https://groups.inf.ed.ac.uk/edacc/) test set, replayed in real time on an Intel i7-10750H:
+
+| Word error rate | RAM while running | Settled text behind speaker |
+|---|---|---|
+| ~11% | ~340 MB (model loading briefly peaks at ~470 MB) | ~1 s |
+
+The sample is small, so treat the numbers as indicative. Reproduce them with
+`python tools/eval_wer.py` (it downloads the EDACC clips; they are not part of this repository).
+
+## Privacy
+
+- Audio is processed in memory; only the last few seconds are kept, and nothing is written to disk
+  unless you pass `--save`.
+- The only network access is `hushcap download`. The application code and sherpa-onnx contain no
+  networking code, and a capture session shows no TCP/UDP connections.
+- For a hard guarantee, run it without network access, e.g. `firejail --net=none hushcap`.
+- The caption window is a normal window: it will be visible if you share your whole screen.
+
+## Troubleshooting
+
+- **No captions on Linux** — hushcap listens to the monitor of the *default* output device. Check
+  that the audio you want plays through it (`pavucontrol` → Output Devices).
+- **Window not on top under GNOME Wayland** — Wayland does not let apps raise themselves; right-click
+  the title bar (or Alt+Space) and choose *Always on Top*.
+- **Too slow on an old CPU** — try `--threads 4`.
+- **Where are the models?** — `hushcap models` prints the directory; override it with
+  `HUSHCAP_MODELS` or `--models-dir`.
+
+## Development
+
+```bash
+git clone https://github.com/huyluongme/hushcap && cd hushcap
+python -m venv .venv && . .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+ruff check . && pytest
+```
+
+The engine tests use synthetic audio and a fake recognizer, so they need no models.
+
+| Module | Responsibility |
+|---|---|
+| `hushcap/engine.py` | phrase tracking, re-transcription, splitting, settled vs tentative text |
+| `hushcap/models.py` | model registry, verified download, loading |
+| `hushcap/audio.py` | system audio, microphone and file sources |
+| `hushcap/text.py` | token → word grouping and text stitching helpers |
+| `hushcap/ui.py` | caption window (Tk) and console output |
+| `hushcap/cli.py` | command line interface |
+
+Contributions that add models must use a well-known open license, checked on the original upstream
+checkpoint (not only on the converted copy).
+
+## Licenses
+
+hushcap's source code is released under the [MIT License](LICENSE).
+
+The models are **not** included in this repository. `hushcap download` fetches them from the
+[sherpa-onnx releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models); each keeps its
+original license:
+
+| Component | License | Source |
+|---|---|---|
+| Parakeet-TDT 110M speech recognition model | CC-BY-4.0 | [NVIDIA, nvidia/parakeet-tdt_ctc-110m](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m), ONNX conversion by sherpa-onnx |
+| Silero VAD model | MIT | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) |
+| sherpa-onnx (installed by pip) | Apache-2.0 | [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) |
+| numpy, soundcard, soundfile (installed by pip) | BSD-3-Clause | PyPI |
+
+Speech recognition model: *Parakeet-TDT-CTC 110M* by NVIDIA, licensed under
+[CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). The evaluation tool downloads
+[EDACC](https://groups.inf.ed.ac.uk/edacc/) (University of Edinburgh, CC-BY-SA) at run time;
+no data from it is stored in this repository.
