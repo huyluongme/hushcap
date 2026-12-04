@@ -27,7 +27,8 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Python <py
 | `src/hushcap/settings.py` | `Settings` dataclass in `settings.json` (config dir, `$HUSHCAP_CONFIG`), validated, atomic save, BOM-tolerant |
 | `src/hushcap/transcript.py` | `Segment`, `TranscriptWriter` (.txt with wall-clock times, optional .srt), `write_segments` |
 | `src/hushcap/ui.py` | `CaptionWindow` (Tk: right-click menu, `SettingsDialog`, status line, scrollback, shortcuts, first-run consent prompt) and `run_console` |
-| `src/hushcap/cli.py` | argparse CLI: `run` (default), `download`, `models`, `devices`; CLI options override settings for one run |
+| `src/hushcap/desktop.py` | Linux freedesktop menu entry + icon in `$XDG_DATA_HOME` (`hushcap desktop [--remove]`) |
+| `src/hushcap/cli.py` | argparse CLI: `run` (default), `download`, `models`, `devices`, `desktop`; CLI options override settings for one run |
 | `packaging/` | PyInstaller entry, icon generator, license collector; `windows/` build script + spec |
 | `tests/` | unit tests; engine tests use synthetic audio + fake recognizer |
 | `tools/eval_wer.py` | EDACC Indian-English WER benchmark (downloads data at run time) |
@@ -74,6 +75,12 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Python <py
 - Windows app build works (`packaging/windows/`): `hushcap.exe` + `hushcap-cli.exe`, ~38 MB zip,
   third-party notices included. Unsigned (SmartScreen warning). The GitHub release v0.1.0 is
   published manually by the maintainer with the zip + `.sha256` (check the Releases page).
+- Linux (developed in WSL2 Ubuntu 26.04 + WSLg): tests green; EDACC benchmark identical
+  (WER 11.4%, RAM ~342 MB after `tune_malloc()` in cli.py — without it glibc arenas grew RAM to
+  ~430 MB; settle lag 0.91 s); system-audio capture verified end to end through a PulseAudio
+  null-sink monitor; `hushcap desktop` entry validated with `desktop-file-validate`; windows
+  placed per monitor via `xrandr --listactivemonitors`; SIGTERM/SIGHUP shut down cleanly.
+  Not yet done: Linux binary packaging, check on a real Ubuntu desktop (GNOME Wayland).
 - Known/unresolved: once, unpacking during first-run download stalled in `hushcap.exe` and could not
   be reproduced afterwards; installs are now atomic so a stall cannot leave a broken model.
 
@@ -81,8 +88,18 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Python <py
 
 - Develop and test in **WSL2 Ubuntu** (WSLg provides X11/Wayland and a PulseAudio server), then do a
   final check on a real Ubuntu desktop (VM or hardware) for GNOME Wayland behaviour.
-- To verify: `soundcard` loopback via the default sink's monitor source (PulseAudio/PipeWire),
-  Tk always-on-top under Wayland (GNOME ignores it; README documents the workaround), fonts.
+- WSL setup used: venv `~/.venvs/hushcap` (not in the repo: /mnt/d is slow and Windows has its own
+  `.venv`), `pip install -e ".[dev]"` from `/mnt/d/GitHub/hushcap`; apt: python3-tk,
+  pulseaudio-utils, x11-apps (xwd), x11-xserver-utils (xrandr), desktop-file-utils.
+- Testing tricks that touch nothing of the user's: audio — `pactl load-module module-null-sink
+  sink_name=hushcap_test sink_properties=device.description=hushcap-test`, play a WAV into it with
+  soundcard, run `hushcap --device hushcap-test --console`, unload the module afterwards (WSLg's
+  own RDP Sink would play out loud on Windows). Screenshots — `xwd -name hushcap -frame` inside
+  WSL (captures only that window), converted to PNG with a small stdlib script. Stop test runs
+  with `timeout -s TERM` (background jobs ignore SIGINT). Quote-heavy commands: write a script
+  file instead of passing them through `wsl -- bash -lc`.
+- Still to verify on real Ubuntu: Tk always-on-top for an XWayland window under GNOME Wayland,
+  monitor placement, PipeWire default-sink monitor capture.
 - Packaging candidates: PyInstaller onedir tarball and/or AppImage built on the oldest supported
   Ubuntu LTS (glibc compatibility); a `.desktop` entry + icon (`src/hushcap/assets/hushcap.png`).
   Re-run the license collection for the Linux bundle (system libs differ from Windows).

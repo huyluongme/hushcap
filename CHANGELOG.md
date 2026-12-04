@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Linux: `hushcap desktop` adds a menu entry and icon for the current user (`--remove` undoes it).
+- Linux: RAM stays at ~340 MB during long sessions (glibc malloc tuned at start; it used to grow
+  to ~430 MB).
+- Linux multi-monitor: the caption bar opens on the primary monitor instead of spanning all of
+  them; the settings dialog is always placed fully on screen.
+- Clean shutdown on SIGTERM / SIGHUP (logout, `kill`, closing the terminal): the transcript is
+  finished and saved.
+- Default transcript folder follows the real Documents folder (XDG user dirs on Linux, including
+  localized names; the shell folder on Windows, e.g. when redirected to OneDrive).
+- Picks an installed UI font on Linux (Ubuntu Sans, Ubuntu, Cantarell, Noto Sans, DejaVu Sans...).
+
 ## 0.1.0 — 2026-12-04
 
 First release.

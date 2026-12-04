@@ -48,8 +48,13 @@ with each release. `hushcap-cli.exe` in the same folder is the command-line vers
 sudo apt install pipx python3-tk libpulse0
 pipx install git+https://github.com/huyluongme/hushcap
 hushcap download        # one-time, ~110 MB, verified with SHA-256
+hushcap desktop         # optional: add hushcap to the application menu
 hushcap                 # start captioning system audio
 ```
+
+`hushcap desktop` installs a menu entry and icon for your user only (`~/.local/share`);
+`hushcap desktop --remove` takes them away again. Works with PipeWire (Ubuntu 22.10 and later) and
+PulseAudio.
 
 ### From source with Python (Windows / Linux)
 
@@ -109,6 +114,7 @@ hushcap devices               # list audio devices; then: hushcap --device "<nam
 hushcap --console             # print captions in the terminal instead of a window
 hushcap --save meeting.srt    # write the whole transcript when hushcap exits (.txt or .srt)
 hushcap models                # show models, licenses and install status
+hushcap desktop               # Linux: add a menu entry (--remove to undo)
 hushcap --download            # first run: download models without asking (for shortcuts/scripts)
 hushcap --help
 ```
@@ -135,7 +141,8 @@ audio capture never stalls. Inference uses [sherpa-onnx](https://github.com/k2-f
 ## Accuracy and resources
 
 Measured on 27 utterances (569 words, 3 speakers) of Indian-accented conversational English from the
-[EDACC](https://groups.inf.ed.ac.uk/edacc/) test set, replayed in real time on an Intel i7-10750H:
+[EDACC](https://groups.inf.ed.ac.uk/edacc/) test set, replayed in real time on an Intel i7-10750H
+(same results on Windows 11 and Ubuntu):
 
 | Word error rate | RAM while running | Settled text behind speaker |
 |---|---|---|
@@ -184,6 +191,7 @@ The engine tests use synthetic audio and a fake recognizer, so they need no mode
 | `hushcap/settings.py` | settings file (validated, atomic writes) |
 | `hushcap/transcript.py` | .txt / .srt transcript writing |
 | `hushcap/ui.py` | caption window (Tk: menu, settings dialog, status line, scrollback) and console output |
+| `hushcap/desktop.py` | Linux application-menu entry (`hushcap desktop`) |
 | `hushcap/cli.py` | command line interface |
 
 Contributions that add models must use a well-known open license, checked on the original upstream

@@ -51,6 +51,17 @@ def test_default_transcript_dir():
     assert Settings(transcript_dir="~/x").transcript_path().name == "x"
 
 
+def test_xdg_documents_dir(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(store.Path, "home", lambda: tmp_path)
+    (tmp_path / "user-dirs.dirs").write_text(
+        '# comment\nXDG_DESKTOP_DIR="$HOME/Desktop"\nXDG_DOCUMENTS_DIR="$HOME/Tài liệu"\n', encoding="utf-8")
+    assert store._xdg_user_dir("DOCUMENTS") == tmp_path / "Tài liệu"
+    assert store._xdg_user_dir("MUSIC") is None
+    (tmp_path / "user-dirs.dirs").write_text('XDG_DOCUMENTS_DIR="$HOME/"\n', encoding="utf-8")
+    assert store._xdg_user_dir("DOCUMENTS") is None  # pointing at $HOME means the folder is disabled
+
+
 def test_file_saved_with_a_bom_is_read(tmp_path):
     path = tmp_path / "s.json"
     path.write_text('{"font_size": 30}', encoding="utf-8-sig")

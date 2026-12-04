@@ -10,11 +10,13 @@ import contextlib
 import os
 import queue
 import re
+import subprocess
 import sys
 import threading
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from hushcap import settings as settings_store
 from hushcap.app import CaptureSession, State
@@ -22,7 +24,9 @@ from hushcap.settings import Settings
 from hushcap.transcript import Segment, write_segments
 
 ASSETS = Path(__file__).resolve().parent / "assets"
-FAMILY = "Segoe UI" if os.name == "nt" else "Ubuntu"
+FAMILY = "Segoe UI"  # replaced by the first installed font of FONTS when the window starts
+FONTS = ("Segoe UI",) if os.name == "nt" else (
+    "Ubuntu Sans", "Ubuntu", "Cantarell", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Helvetica")
 MAX_CHARS = 60_000  # scrollback kept in the window; older text is dropped from the display only
 THEMES = {
     "dark": {"bg": "#111111", "fg": "#ffffff", "dim": "#9a9a9a", "bar": "#1b1b1b", "bar_fg": "#8f8f8f"},
@@ -77,6 +81,62 @@ def _enable_dpi_awareness() -> None:
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
 
 
+def _pick_font_family(root) -> str:
+    from tkinter import font as tkfont
+
+    installed = set(tkfont.families(root))
+    return next((f for f in FONTS if f in installed), "TkDefaultFont")
+
+
+class Area(NamedTuple):
+    x: int
+    y: int
+    w: int
+    h: int
+    primary: bool = False
+
+    def contains(self, px: int, py: int) -> bool:
+        return self.x <= px < self.x + self.w and self.y <= py < self.y + self.h
+
+
+_MONITOR = re.compile(r"^\s*\d+:\s+\+(\*?)\S*\s+(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)", re.M)
+
+
+def parse_monitors(xrandr_output: str) -> list[Area]:
+    """Monitors from `xrandr --listactivemonitors` (" 0: +*DP-1 2560/597x1440/336+0+0  DP-1")."""
+    return [Area(int(x), int(y), int(w), int(h), star == "*")
+            for star, w, h, x, y in _MONITOR.findall(xrandr_output)]
+
+
+def _monitors() -> list[Area]:
+    """X11 / XWayland: one X screen spans all monitors, and Tk cannot tell them apart."""
+    if os.name == "nt" or sys.platform == "darwin":
+        return []
+    try:
+        out = subprocess.run(["xrandr", "--listactivemonitors"], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return parse_monitors(out.stdout)
+
+
+def work_area(root, near: tuple[int, int] | None = None) -> Area:
+    """The monitor to place windows on: the one containing `near`, else the primary one, else the
+    one under the mouse pointer. Windows: Tk's screen size is already the primary monitor."""
+    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    monitors = _monitors()
+    px, py = root.winfo_pointerxy()
+    if not monitors:
+        if os.name != "nt" and sw > 2 * sh:  # no xrandr, but clearly several monitors side by side
+            w = min(sw, sh * 16 // 9)
+            x = min(max(0, px - w // 2), sw - w) if px >= 0 else 0
+            return Area(x, 0, w, sh)
+        return Area(0, 0, sw, sh, True)
+    around = [m for m in monitors if near and m.contains(*near)]
+    primary = [m for m in monitors if m.primary]
+    under = [m for m in monitors if m.contains(px, py)]
+    return (around or primary or under or monitors)[0]
+
+
 def _set_icon(root) -> None:
     import tkinter as tk
 
@@ -108,10 +168,13 @@ class CaptionWindow:
         self._status_serial = 0
         self._poll_id: str | None = None
 
+        global FAMILY
         _enable_dpi_awareness()
-        self.root = root = tk.Tk()
+        # className sets WM_CLASS, so Linux docks match hushcap.desktop (StartupWMClass) and its icon
+        self.root = root = tk.Tk(className="hushcap")
         root.title("hushcap")
         _set_icon(root)
+        FAMILY = _pick_font_family(root)
         self.font = tkfont.Font(family=FAMILY, size=settings.font_size)
         self.small = tkfont.Font(family=FAMILY, size=9)
 
@@ -326,10 +389,10 @@ class CaptionWindow:
         if use_saved and saved and self._on_screen(saved):
             r.geometry(saved)
             return
-        sw, sh = r.winfo_screenwidth(), r.winfo_screenheight()
-        w, h = int(sw * 0.7), self._content_height()
-        y = 40 if self.settings.position == "top" else max(0, sh - h - 90)
-        r.geometry(f"{w}x{h}+{(sw - w) // 2}+{y}")
+        area = work_area(r)
+        w, h = int(area.w * 0.7), self._content_height()
+        y = area.y + (40 if self.settings.position == "top" else max(0, area.h - h - 90))
+        r.geometry(f"{w}x{h}+{area.x + (area.w - w) // 2}+{y}")
 
     def _on_screen(self, geometry: str) -> bool:
         m = re.fullmatch(r"(\d+)x(\d+)([+-]-?\d+)([+-]-?\d+)", geometry)
@@ -490,6 +553,9 @@ class SettingsDialog:
         top.transient(window.root)
         top.resizable(False, False)
         top.attributes("-topmost", True)
+        style = ttk.Style(top)
+        if style.theme_use() == "default" and "clam" in style.theme_names():  # Linux Tk's default looks dated
+            style.theme_use("clam")
         pad = {"padx": 10, "pady": 4}
 
         self.v = {
@@ -567,8 +633,24 @@ class SettingsDialog:
         ttk.Button(buttons, text="Save", command=self._save).pack(side="right")
         top.bind("<Escape>", lambda e: top.destroy())
         top.bind("<Return>", lambda e: self._save())
+        self._place()
         top.grab_set()
         top.focus_force()
+
+    def _place(self) -> None:
+        """Below the caption bar if it fits, else centered on its monitor; never off screen
+        (some window managers center a tall dialog on a top-of-screen parent, cutting it off)."""
+        top, root = self.top, self.window.root
+        top.update_idletasks()
+        w, h = top.winfo_reqwidth(), top.winfo_reqheight()
+        x = root.winfo_rootx() + (root.winfo_width() - w) // 2
+        area = work_area(root, near=(root.winfo_rootx() + root.winfo_width() // 2, root.winfo_rooty() + 5))
+        y = root.winfo_rooty() + root.winfo_height() + 12
+        if y + h > area.y + area.h:
+            y = area.y + (area.h - h) // 2
+        x = min(max(area.x, x), area.x + area.w - w)
+        y = max(area.y, min(y, area.y + area.h - h))
+        top.geometry(f"+{x}+{y}")
 
     def _refresh_devices(self, keep: bool = False) -> None:
         from hushcap.audio import list_devices

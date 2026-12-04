@@ -76,8 +76,43 @@ def settings_path() -> Path:
 
 
 def default_transcript_dir() -> Path:
-    docs = Path.home() / "Documents"
-    return (docs if docs.is_dir() else Path.home()) / "hushcap"
+    docs = documents_dir()
+    return (docs if docs and docs.is_dir() else Path.home()) / "hushcap"
+
+
+def documents_dir() -> Path | None:
+    """The user's Documents folder: the Windows shell folder (may be redirected, e.g. to OneDrive),
+    the XDG documents dir on Linux (may be localized, e.g. "Tài liệu"), else ~/Documents."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            buf = ctypes.create_unicode_buffer(1024)
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0 and buf.value:  # CSIDL_PERSONAL
+                return Path(buf.value)
+        except (AttributeError, OSError):
+            pass
+    elif sys.platform != "darwin":
+        found = _xdg_user_dir("DOCUMENTS")
+        if found:
+            return found
+    return Path.home() / "Documents"
+
+
+def _xdg_user_dir(name: str) -> Path | None:
+    """Read XDG_<name>_DIR from user-dirs.dirs (format: XDG_DOCUMENTS_DIR="$HOME/Documents")."""
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "user-dirs.dirs"
+    try:
+        lines = config.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    for line in lines:
+        key, sep, value = line.strip().partition("=")
+        if sep and key == f"XDG_{name}_DIR":
+            value = value.strip().strip('"').replace("$HOME", str(Path.home()))
+            path = Path(value)
+            return path if path.is_absolute() and path != Path.home() else None  # $HOME means "disabled"
+    return None
 
 
 def _valid_type(value, default) -> bool:
