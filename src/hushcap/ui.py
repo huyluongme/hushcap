@@ -199,6 +199,10 @@ class CaptionWindow:
         self.prompt = tk.Frame(self.body)
         self.prompt_label = tk.Label(self.prompt, font=(FAMILY, 11), justify="left", anchor="w")
         self.prompt_label.pack(side="left", fill="both", expand=True, padx=16)
+        # wrap to the real width: the prompt can arrive before the window is mapped (XWayland), when
+        # winfo_width() is still 1, and the user may resize the window afterwards
+        self.prompt.bind("<Configure>", lambda e: self.prompt_label.configure(
+            wraplength=max(200, e.width - self.buttons.winfo_reqwidth() - 80)))
         buttons = tk.Frame(self.prompt)
         buttons.pack(side="right", padx=16)
         for label, command, primary in (("Download", self._accept_download, True), ("Quit", self.close, False)):
@@ -421,7 +425,8 @@ class CaptionWindow:
             self.root.attributes("-topmost", self.settings.always_on_top)
 
     def _at_bottom(self) -> bool:
-        return self.text.yview()[1] >= 0.999
+        # hidden (download prompt) or not mapped yet: yview() is meaningless, nothing is scrolled up
+        return not self.text.winfo_ismapped() or self.text.yview()[1] >= 0.999
 
     def _has_history(self) -> bool:
         return self.text.compare("live", ">", "1.0")
@@ -522,7 +527,7 @@ class CaptionWindow:
                 self._set_status(value)
             elif kind == "need_models":
                 self.text.pack_forget()
-                self.prompt_label.configure(text=value, wraplength=max(300, self.root.winfo_width() - 280))
+                self.prompt_label.configure(text=value)
                 self.prompt.pack(fill="both", expand=True)
                 self.root.bind("<Return>", self._accept_download)
             elif kind == "error":

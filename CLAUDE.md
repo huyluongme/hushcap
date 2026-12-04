@@ -80,14 +80,25 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Python <py
   ~430 MB; settle lag 0.91 s); system-audio capture verified end to end through a PulseAudio
   null-sink monitor; `hushcap desktop` entry validated with `desktop-file-validate`; windows
   placed per monitor via `xrandr --listactivemonitors`; SIGTERM/SIGHUP shut down cleanly.
-  Not yet done: Linux binary packaging, check on a real Ubuntu desktop (GNOME Wayland).
+- Real Ubuntu 26.04 desktop (GNOME 50 Wayland, PipeWire 1.6, Python 3.14, sherpa-onnx 2.0.3, same
+  i7-10750H, dual monitor): tests green; EDACC WER 11.6%, RAM 349 avg / 365 max MB, settle lag
+  0.89 s; capture verified through a null-sink monitor and the default sink's monitor is the one
+  opened; window placed on the primary monitor (XWayland honours positions, saved geometry does not
+  drift), `_NET_WM_STATE_ABOVE` set/cleared by the always-on-top toggle, settings dialog stays on
+  the caption bar's monitor. Fixed there: the first-run download prompt wrapped at 300 px (window
+  not mapped yet) and showed a false "scrolled up" hint.
+  Not yet done: Linux binary packaging.
 - Known/unresolved: once, unpacking during first-run download stalled in `hushcap.exe` and could not
   be reproduced afterwards; installs are now atomic so a stall cannot leave a broken model.
 
 ## Next: Ubuntu
 
-- Develop and test in **WSL2 Ubuntu** (WSLg provides X11/Wayland and a PulseAudio server), then do a
-  final check on a real Ubuntu desktop (VM or hardware) for GNOME Wayland behaviour.
+- Develop and test in **WSL2 Ubuntu** (WSLg provides X11/Wayland and a PulseAudio server) or on the
+  maintainer's real Ubuntu desktop (repo `.venv` there; apt: python3-venv, python3-tk,
+  pulseaudio-utils, x11-apps). On GNOME Wayland `xwd -name hushcap -frame` fails (the frame is a
+  `mutter-x11-frames` ARGB window): find the client window id in `xwininfo -root -tree`
+  (`"hushcap": ("hushcap" "Hushcap")`) and run `xwd -id <id>`. `python -c` scripts that import
+  `soundcard` crash (it reads `sys.argv[1]` for a program name): use a script file.
 - WSL setup used: venv `~/.venvs/hushcap` (not in the repo: /mnt/d is slow and Windows has its own
   `.venv`), `pip install -e ".[dev]"` from `/mnt/d/GitHub/hushcap`; apt: python3-tk,
   pulseaudio-utils, x11-apps (xwd), x11-xserver-utils (xrandr), desktop-file-utils.
@@ -98,8 +109,9 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Python <py
   WSL (captures only that window), converted to PNG with a small stdlib script. Stop test runs
   with `timeout -s TERM` (background jobs ignore SIGINT). Quote-heavy commands: write a script
   file instead of passing them through `wsl -- bash -lc`.
-- Still to verify on real Ubuntu: Tk always-on-top for an XWayland window under GNOME Wayland,
-  monitor placement, PipeWire default-sink monitor capture.
+- Still to confirm by eye on real Ubuntu (needs the user, not scriptable without input injection):
+  the window really stays above other apps, 90% opacity is visible, dock icon matches the
+  `hushcap desktop` entry.
 - Packaging candidates: PyInstaller onedir tarball and/or AppImage built on the oldest supported
   Ubuntu LTS (glibc compatibility); a `.desktop` entry + icon (`src/hushcap/assets/hushcap.png`).
   Re-run the license collection for the Linux bundle (system libs differ from Windows).
