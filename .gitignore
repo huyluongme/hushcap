@@ -26,3 +26,7 @@ eval-data/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Claude Code: personal, per-user settings (shared project files in .claude/skills are committed)
+.claude/settings.local.json
+CLAUDE.local.md
