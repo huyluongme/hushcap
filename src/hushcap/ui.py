@@ -264,9 +264,11 @@ class CaptionWindow:
         # focus, or on a click into the caption window
         for m in (menu, sources):
             m.bind("<FocusOut>", lambda e: self.root.after(100, self._unpost_if_unfocused), add="+")
-        for widget in (self.root, self.text, self.bar, self.status_label, self.dot, self.rec_label):
-            widget.bind("<Button-3>", self._popup)
-            widget.bind("<Button-1>", self._unpost, add="+")
+        # bound once on the toplevel: every widget inside has it in its bindtags. Binding the children
+        # too ran the handler twice per click, and on Windows (tk_popup blocks until the menu closes)
+        # the menu opened a second time right after the first one was closed.
+        self.root.bind("<Button-3>", self._popup)
+        self.root.bind("<Button-1>", self._unpost, add="+")
 
     def _bind_keys(self) -> None:
         r = self.root
