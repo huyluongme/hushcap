@@ -260,8 +260,13 @@ class CaptionWindow:
         menu.add_command(label="Settings...", accelerator="Ctrl+,", command=self.open_settings)
         menu.add_separator()
         menu.add_command(label="Quit", accelerator="Esc", command=self.close)
+        # closing the menu without a pointer grab (see _popup): when another application takes the
+        # focus, or on a click into the caption window
+        for m in (menu, sources):
+            m.bind("<FocusOut>", lambda e: self.root.after(100, self._unpost_if_unfocused), add="+")
         for widget in (self.root, self.text, self.bar, self.status_label, self.dot, self.rec_label):
             widget.bind("<Button-3>", self._popup)
+            widget.bind("<Button-1>", self._unpost, add="+")
 
     def _bind_keys(self) -> None:
         r = self.root
@@ -282,7 +287,26 @@ class CaptionWindow:
         try:
             self.menu.tk_popup(event.x_root, event.y_root)
         finally:
+            # On X11, tk_popup grabs pointer and keyboard so that a click outside closes the menu. Under
+            # Wayland that grab only sees X windows, and while it lasts no focus change reaches us, so
+            # a click into a native Wayland app would leave the menu open. Without the grab, the
+            # FocusOut and <Button-1> bindings of _build_menu close it instead. (Windows: a native
+            # menu, tk_popup returns once it is closed.)
             self.menu.grab_release()
+
+    def _unpost(self, _event=None) -> None:
+        if self.menu.winfo_ismapped():
+            self.root.tk.call("::tk::MenuUnpost", "")  # also resets Tk's menu state (and any grab)
+
+    def _unpost_if_unfocused(self) -> None:
+        """Close the popup menu once the focus has left hushcap (moving into the Source submenu
+        keeps it inside)."""
+        try:
+            focused = self.root.focus_get()
+        except KeyError:  # focus on a Tk-internal widget of ours
+            return
+        if focused is None:
+            self._unpost()
 
     # --- actions -------------------------------------------------------------------------------
 
