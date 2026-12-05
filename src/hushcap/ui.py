@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 from hushcap import settings as settings_store
 from hushcap.app import CaptureSession, State
-from hushcap.settings import Settings
+from hushcap.settings import Settings, transcript_dir_setting
 from hushcap.transcript import Segment, write_segments
 
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -725,7 +725,7 @@ class SettingsDialog:
             show_tentative=v["show_tentative"].get(),
             always_on_top=v["always_on_top"].get(),
             save_transcripts=v["save_transcripts"].get(),
-            transcript_dir=v["transcript_dir"].get().strip(),
+            transcript_dir=transcript_dir_setting(v["transcript_dir"].get()),
             write_srt=v["write_srt"].get(),
             threads=number("threads", s.threads),
         )

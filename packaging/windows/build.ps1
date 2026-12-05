@@ -46,6 +46,13 @@ Invoke-Step "Smoke test" {
     Write-Host "    $out"
 }
 
+Invoke-Step "Check for user data" {
+    # the app is portable: running dist\hushcap\hushcap.exe writes settings, models and transcripts
+    # next to it, and none of that may end up in the release zip
+    $userData = @("settings.json", "models", "transcripts") | Where-Object { Test-Path "dist\hushcap\$_" }
+    if ($userData) { throw "dist\hushcap contains user data ($($userData -join ', ')); rebuild from scratch" }
+}
+
 $Zip = "dist\hushcap-$Version-windows-x64.zip"
 Invoke-Step "Create $Zip" {
     if (Test-Path $Zip) { Remove-Item $Zip }

@@ -1,4 +1,5 @@
-"""User settings, stored as JSON in the per-user config directory.
+"""User settings, stored as JSON in the per-user config directory (or next to hushcap.exe for the
+portable Windows app, see `hushcap.paths`).
 
 Unknown keys are ignored and invalid values fall back to defaults, so a hand-edited or older
 settings file can never stop the app from starting.
@@ -12,6 +13,8 @@ import sys
 import tempfile
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
+
+from hushcap.paths import portable_dir
 
 CHOICES = {
     "source": ("system", "microphone"),
@@ -54,14 +57,47 @@ class Settings:
         return s
 
     def transcript_path(self) -> Path:
-        return Path(self.transcript_dir).expanduser() if self.transcript_dir else default_transcript_dir()
+        """The transcript folder. A relative `transcript_dir` is relative to the folder of the
+        settings file (the app folder in portable mode), so a moved app folder keeps working."""
+        if not self.transcript_dir:
+            return default_transcript_dir()
+        path = Path(self.transcript_dir).expanduser()
+        return path if path.is_absolute() else config_dir() / path
+
+
+def transcript_dir_setting(folder: str) -> str:
+    """What to store for a folder chosen by the user: "" for the default folder, a path relative to
+    the settings folder when it lies inside it (portable app folder), else the path as given."""
+    folder = folder.strip()
+    if not folder:
+        return ""
+    path = Path(folder).expanduser()
+    if not path.is_absolute():
+        return folder
+    if _same_path(path, default_transcript_dir()):
+        return ""
+    base = config_dir()
+    if portable_dir() is not None:
+        try:
+            return str(path.resolve().relative_to(base.resolve()))
+        except ValueError:
+            pass
+    return folder
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    return os.path.normcase(str(a.resolve())) == os.path.normcase(str(b.resolve()))
 
 
 def config_dir() -> Path:
-    """$HUSHCAP_CONFIG, else the platform's per-user config directory."""
+    """$HUSHCAP_CONFIG, else the app folder (portable Windows app), else the platform's per-user
+    config directory."""
     env = os.environ.get("HUSHCAP_CONFIG")
     if env:
         return Path(env).expanduser()
+    portable = portable_dir()
+    if portable:
+        return portable
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     elif sys.platform == "darwin":
@@ -76,6 +112,9 @@ def settings_path() -> Path:
 
 
 def default_transcript_dir() -> Path:
+    portable = portable_dir()
+    if portable:
+        return portable / "transcripts"
     docs = documents_dir()
     return (docs if docs and docs.is_dir() else Path.home()) / "hushcap"
 

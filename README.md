@@ -37,6 +37,21 @@ accented English.
 2. Run **`hushcap.exe`**. On first launch it asks before downloading its speech models (~110 MB);
    after that it works offline.
 
+The app is **portable**: it keeps everything in its own folder, so you can move or copy the folder
+(e.g. to a USB stick) and delete it to remove hushcap completely.
+
+```
+hushcap\
+  hushcap.exe, hushcap-cli.exe, _internal\, licenses\
+  settings.json      your settings
+  models\            speech models (downloaded on first run)
+  transcripts\       saved transcripts (default; you can choose any folder in Settings)
+```
+
+To update, extract the new zip over the old folder: your settings, models and transcripts stay. If
+the folder is not writable (for example inside `C:\Program Files`), hushcap uses the per-user
+folders instead (`%APPDATA%\hushcap`, `%LOCALAPPDATA%\hushcap\models`, `Documents\hushcap`).
+
 The app is not code-signed yet, so Windows SmartScreen may warn on first launch:
 choose *More info → Run anyway*. You can check the download against the `.sha256` file published
 with each release. `hushcap-cli.exe` in the same folder is the command-line version
@@ -102,14 +117,16 @@ The status line at the bottom shows what hushcap is listening to, whether it is 
 
 Right-click → *Settings…* lets you choose the audio source and device, font size, number of lines,
 opacity, light/dark theme, where a new window opens, whether to show the still-changing gray words,
-always-on-top, transcript saving and CPU threads. They are stored in `settings.json`
-(`%APPDATA%\hushcap` on Windows, `~/.config/hushcap` on Linux; `hushcap --help` prints the path).
+always-on-top, transcript saving and CPU threads. They are stored in `settings.json`: next to
+`hushcap.exe` for the Windows app, in `~/.config/hushcap` on Linux and `%APPDATA%\hushcap` for a
+Python install on Windows (`hushcap --help` prints the path).
 The window also remembers its last position and size.
 
 ### Transcripts
 
 Off by default. When *Save transcripts automatically* is on, every session gets its own file in
-`Documents/hushcap` (configurable), e.g. `hushcap-2026-12-04_14-30-05.txt`:
+the transcript folder — `transcripts` next to `hushcap.exe` for the Windows app, `Documents/hushcap`
+otherwise; choose any other folder in Settings — e.g. `hushcap-2026-12-04_14-30-05.txt`:
 
 ```
 [14:30:05] Thanks everyone for joining.

@@ -15,6 +15,7 @@ from pathlib import Path
 
 from hushcap import __version__
 from hushcap.audio import SAMPLE_RATE
+from hushcap.paths import portable_dir
 
 RELEASE_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
 
@@ -76,10 +77,14 @@ class IntegrityError(RuntimeError):
 
 
 def models_dir() -> Path:
-    """Where models live: $HUSHCAP_MODELS, else the platform's per-user data directory."""
+    """Where models live: $HUSHCAP_MODELS, else `models` in the app folder (portable Windows app),
+    else the platform's per-user data directory."""
     env = os.environ.get("HUSHCAP_MODELS")
     if env:
         return Path(env).expanduser()
+    portable = portable_dir()
+    if portable:
+        return portable / "models"
     if sys.platform == "win32":
         base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
     elif sys.platform == "darwin":

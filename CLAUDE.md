@@ -25,7 +25,8 @@ packaging/linux/build-in-container.sh                       # Linux .deb (Ubuntu
 | `src/hushcap/audio.py` | sources: WASAPI loopback / PulseAudio monitor (`soundcard`), mic, WAV replay (stdlib `wave`) |
 | `src/hushcap/text.py` | token→word grouping, casing fixes, repeated-word removal at splits |
 | `src/hushcap/app.py` | `CaptureSession` thread: owns source + engine + transcript writer; UI talks to it via messages/commands (protocol in the module docstring) |
-| `src/hushcap/settings.py` | `Settings` dataclass in `settings.json` (config dir, `$HUSHCAP_CONFIG`), validated, atomic save, BOM-tolerant |
+| `src/hushcap/settings.py` | `Settings` dataclass in `settings.json` (config dir, `$HUSHCAP_CONFIG`), validated, atomic save, BOM-tolerant; relative `transcript_dir` = relative to the settings folder |
+| `src/hushcap/paths.py` | portable mode: the frozen **Windows** app keeps `settings.json`, `models\`, `transcripts\` next to `hushcap.exe` if that folder is writable (maintainer's choice, like MobaXterm); else per-user dirs. Env vars still win. Linux .deb (read-only /opt) and pip installs are not portable |
 | `src/hushcap/transcript.py` | `Segment`, `TranscriptWriter` (.txt with wall-clock times, optional .srt), `write_segments` |
 | `src/hushcap/ui.py` | `CaptionWindow` (Tk: right-click menu, `SettingsDialog`, status line, scrollback, shortcuts, first-run consent prompt) and `run_console` |
 | `src/hushcap/desktop.py` | Linux freedesktop menu entry + icon in `$XDG_DATA_HOME` (`hushcap desktop [--remove]`) |

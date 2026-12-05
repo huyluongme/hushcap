@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Windows app is portable: settings, models and transcripts are kept in the app folder
+  (`settings.json`, `models\`, `transcripts\`), so the folder can be moved, copied or deleted as a
+  whole. Another transcript folder can still be chosen in Settings. Read-only folders (e.g.
+  Program Files) fall back to the per-user folders. The build refuses to zip a folder with user data.
+
 - Linux app: `hushcap_<version>_amd64.deb` for Ubuntu 22.04 and newer (no Python needed), with a
   `hushcap` command, menu entry and icon. Built by `packaging/linux/build-in-container.sh`.
 - First-run download prompt: the text wraps to the window width (it was cut off on Linux).
