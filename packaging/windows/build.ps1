@@ -58,7 +58,9 @@ Invoke-Step "Create $Zip" {
     if (Test-Path $Zip) { Remove-Item $Zip }
     Compress-Archive -Path dist\hushcap -DestinationPath $Zip -CompressionLevel Optimal
     $hash = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower()
-    "$hash  $(Split-Path $Zip -Leaf)" | Set-Content "$Zip.sha256" -Encoding ascii
+    # LF line ending and no BOM, so `sha256sum -c` works on Linux/macOS too (Set-Content writes CRLF)
+    [IO.File]::WriteAllText((Join-Path $Root "$Zip.sha256"), "$hash  $(Split-Path $Zip -Leaf)`n",
+        (New-Object Text.ASCIIEncoding))
     $mb = [math]::Round((Get-Item $Zip).Length / 1MB, 1)
     Write-Host "    $Zip ($mb MB)`n    sha256 $hash"
 }
