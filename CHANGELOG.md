@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Linux app: `hushcap_<version>_amd64.deb` for Ubuntu 22.04 and newer (no Python needed), with a
+  `hushcap` command, menu entry and icon. Built by `packaging/linux/build-in-container.sh`.
+- First-run download prompt: the text wraps to the window width (it was cut off on Linux).
 - Linux: `hushcap desktop` adds a menu entry and icon for the current user (`--remove` undoes it).
 - Linux: RAM stays at ~340 MB during long sessions (glibc malloc tuned at start; it used to grow
   to ~430 MB).

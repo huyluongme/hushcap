@@ -42,7 +42,21 @@ choose *More info → Run anyway*. You can check the download against the `.sha2
 with each release. `hushcap-cli.exe` in the same folder is the command-line version
 (`hushcap-cli --help`).
 
-### Ubuntu / Debian
+### Ubuntu app (.deb, no Python needed)
+
+1. Download `hushcap_<version>_amd64.deb` from
+   [Releases](https://github.com/huyluongme/hushcap/releases) (Ubuntu 22.04 or newer, 64-bit x86).
+2. Open it with *App Center* / *Software Install*, or run
+   `sudo apt install ./hushcap_<version>_amd64.deb`.
+3. Start **hushcap** from the application menu (or run `hushcap` in a terminal). On first launch it
+   asks before downloading its speech models (~110 MB) into `~/.local/share/hushcap`; after that it
+   works offline.
+
+The app is installed in `/opt/hushcap` with a `hushcap` command, a menu entry and an icon. Remove it
+with `sudo apt remove hushcap` (the downloaded models stay in `~/.local/share/hushcap/models` until
+you delete them). Check the download against the `.sha256` file published with each release.
+
+### Ubuntu / Debian with pipx
 
 ```bash
 sudo apt install pipx python3-tk libpulse0
@@ -215,11 +229,28 @@ component (`packaging/collect_licenses.py`), runs a smoke test and writes:
 The bundle is ~87 MB unpacked (~38 MB zipped). Models are never bundled.
 The icon is drawn by `packaging/make_icon.py`.
 
+### Building the Linux .deb
+
+```bash
+sudo apt install podman                      # once
+packaging/linux/build-in-container.sh        # release build, inside Ubuntu 22.04
+packaging/linux/build-deb.sh                 # quick build with this machine's python3
+```
+
+`build-deb.sh` bundles the app with PyInstaller (`packaging/linux/hushcap.spec`) into `/opt/hushcap`,
+collects the license texts, relinks the ALSA library vendored by sherpa-onnx to the system one, works
+out the package dependencies from the libraries the bundle links to, and writes
+`dist/hushcap_<version>_amd64.deb` and its `.sha256`. System libraries (X11, fonts, PulseAudio,
+ALSA, OpenSSL, ...) are not bundled; the package depends on the distribution's instead. A .deb only
+installs on the Ubuntu release it was built on and newer ones (glibc), hence the 22.04 container
+for releases. It needs python3 with venv and tkinter, binutils and fakeroot when run directly.
+
 ## Licenses
 
-hushcap's source code is released under the [MIT License](LICENSE). The Windows app additionally
-bundles Python, sherpa-onnx, ONNX Runtime, numpy, soundcard and Tcl/Tk (all permissively licensed);
-their notices ship in `THIRD_PARTY_NOTICES.txt` and the `licenses` folder of every release.
+hushcap's source code is released under the [MIT License](LICENSE). The Windows app and the Linux
+.deb additionally bundle Python, sherpa-onnx, ONNX Runtime, numpy, soundcard and Tcl/Tk (all
+permissively licensed); their notices ship in `THIRD_PARTY_NOTICES.txt` and the `licenses` folder of
+every release (`/opt/hushcap` for the .deb).
 
 The models are **not** included in this repository. `hushcap download` fetches them from the
 [sherpa-onnx releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models); each keeps its

@@ -32,7 +32,8 @@ dependencies = [
 [project.optional-dependencies]
 stats = ["psutil>=5.9"]
 dev = ["pytest>=7", "ruff>=0.5", "psutil>=5.9"]
-build = ["pyinstaller==6.22.3", "pillow>=10"]
+# patchelf (Linux build tool only, not bundled) relinks a library in packaging/linux/build-deb.sh
+build = ["pyinstaller==6.22.3", "pillow>=10", "patchelf>=0.17; sys_platform == 'linux'"]
 
 [project.scripts]
 hushcap = "hushcap.cli:main"

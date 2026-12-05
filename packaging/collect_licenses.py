@@ -55,6 +55,28 @@ def license_files(name: str) -> list[Path]:
     return [Path(dist.locate_file(f)) for f in dist.files or [] if any(k in f.name.upper() for k in keys)]
 
 
+# Distribution libraries PyInstaller copies on some Linux builds (Ubuntu 22.04's Python links them):
+# (bundled file glob, Debian package doc dir glob, name, license, note)
+LINUX_SYSTEM_LIBS = [
+    ("libBLT*", "tk8.6-blt2.5", "BLT", "MIT-style and TCL", "Tk extension linked by the distribution's tkinter"),
+    ("libmpdec*", "libmpdec*", "mpdecimal", "BSD-2-Clause", "decimal arithmetic for Python's decimal module"),
+]
+
+
+def _linux_system_libraries(out: Path, lic: Path) -> list[tuple[str, str, str]]:
+    rows = []
+    for lib_glob, doc_glob, name, spdx, note in LINUX_SYSTEM_LIBS:
+        if not any(out.rglob(lib_glob)):
+            continue
+        doc = sorted(Path("/usr/share/doc").glob(f"{doc_glob}/copyright"))
+        if not doc:
+            sys.exit(f"{lib_glob} is bundled but no license file was found for it under /usr/share/doc")
+        (lic / name).mkdir()
+        shutil.copy(doc[-1], lic / name / "copyright")
+        rows.append((name, spdx, note))
+    return rows
+
+
 def main(out_dir: str) -> int:
     out = Path(out_dir)
     if not out.is_dir():
@@ -85,15 +107,34 @@ def main(out_dir: str) -> int:
 
     base = Path(sys.base_prefix)
     (lic / "python").mkdir()
-    shutil.copy(base / "LICENSE.txt", lic / "python" / "LICENSE.txt")
-    rows.append(("Python", "PSF-2.0", "interpreter and standard library; its LICENSE.txt also covers the "
-                 "bundled bzip2, libffi, OpenSSL (Apache-2.0), Tcl/Tk and the Microsoft Visual C++ runtime "
-                 "(redistributable code)"))
-    tcl = next(base.glob("tcl/*/license.terms"), None)
-    if tcl:
+    if sys.platform == "win32":  # python.org build: one LICENSE.txt covers what its installer bundles
+        shutil.copy(base / "LICENSE.txt", lic / "python" / "LICENSE.txt")
+        rows.append(("Python", "PSF-2.0", "interpreter and standard library; its LICENSE.txt also covers the "
+                     "bundled bzip2, libffi, OpenSSL (Apache-2.0), Tcl/Tk and the Microsoft Visual C++ runtime "
+                     "(redistributable code)"))
+        tcl = next(base.glob("tcl/*/license.terms"), None)
+        tcl_files = [("license.terms", tcl)] if tcl else []
+    else:  # distribution Python (Debian/Ubuntu): license texts are the packages' copyright files
+        ver = f"{sys.version_info.major}.{sys.version_info.minor}"
+        doc = Path("/usr/share/doc")
+        py = next((p for p in (doc / f"libpython{ver}-minimal/copyright", doc / f"python{ver}/copyright")
+                   if p.is_file()), None)
+        if not py:
+            sys.exit(f"no license file found for Python {ver} under {doc}")
+        shutil.copy(py, lic / "python" / "copyright")
+        rows.append(("Python", "PSF-2.0", "interpreter and standard library (libssl, libffi, zlib, bz2 and "
+                     "lzma come from the system, not the bundle)"))
+        tcl_files = [(f"{name}-copyright", p) for name in ("tcl", "tk")
+                     for p in sorted(doc.glob(f"lib{name}8.*/copyright"))[-1:]]
+        if len(tcl_files) != 2:
+            sys.exit(f"no Tcl/Tk copyright files found under {doc} (install python3-tk)")
+    if tcl_files:
         (lic / "tcl-tk").mkdir()
-        shutil.copy(tcl, lic / "tcl-tk" / "license.terms")
+        for name, f in tcl_files:
+            shutil.copy(f, lic / "tcl-tk" / name)
         rows.append(("Tcl/Tk", "TCL (BSD-style)", "GUI toolkit used by tkinter"))
+    if sys.platform != "win32":
+        rows += _linux_system_libraries(out, lic)
 
     width = max(len(r[0]) for r in rows)
     lines = [

@@ -13,6 +13,7 @@ hushcap download && hushcap                                  # real run (models:
 hushcap run --file x.wav --console --save out.txt --debug    # replay a WAV in real time, print stats
 python tools/eval_wer.py                                     # accuracy benchmark (see skill eval-accuracy)
 powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Python <python.org python.exe>
+packaging/linux/build-in-container.sh                       # Linux .deb (Ubuntu 22.04 container; skill build-linux)
 ```
 
 ## Layout
@@ -29,7 +30,7 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Python <py
 | `src/hushcap/ui.py` | `CaptionWindow` (Tk: right-click menu, `SettingsDialog`, status line, scrollback, shortcuts, first-run consent prompt) and `run_console` |
 | `src/hushcap/desktop.py` | Linux freedesktop menu entry + icon in `$XDG_DATA_HOME` (`hushcap desktop [--remove]`) |
 | `src/hushcap/cli.py` | argparse CLI: `run` (default), `download`, `models`, `devices`, `desktop`; CLI options override settings for one run |
-| `packaging/` | PyInstaller entry, icon generator, license collector; `windows/` build script + spec |
+| `packaging/` | PyInstaller entry, icon generator, license collector; `windows/` build script + spec; `linux/` spec, `build-deb.sh`, `build-in-container.sh` |
 | `tests/` | unit tests; engine tests use synthetic audio + fake recognizer |
 | `tools/eval_wer.py` | EDACC Indian-English WER benchmark (downloads data at run time) |
 
@@ -87,7 +88,15 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Python <py
   drift), `_NET_WM_STATE_ABOVE` set/cleared by the always-on-top toggle, settings dialog stays on
   the caption bar's monitor. Fixed there: the first-run download prompt wrapped at 300 px (window
   not mapped yet) and showed a false "scrolled up" hint.
-  Not yet done: Linux binary packaging.
+- Linux .deb (`packaging/linux/`, skill build-linux): release build in an Ubuntu 22.04 podman
+  container (25 MB .deb, ~99 MB in /opt/hushcap, Depends computed, libc6 >= 2.35); apt
+  install + file transcription + remove verified in clean 22.04, 24.04 and 26.04 containers; a
+  native 26.04 build's frozen window/devices/capture verified on the desktop; the maintainer
+  installed the 22.04 build on the real desktop and confirmed it works.
+- Right-click menu on Linux: tk_popup's global grab is released on purpose; the menu closes on a
+  click into the caption window (<Button-1>) or when hushcap loses focus (FocusOut on the menus).
+  With the grab kept, clicks into native Wayland apps never reached it and no focus change was
+  delivered (verified with a helper window), so the menu stayed open.
 - Known/unresolved: once, unpacking during first-run download stalled in `hushcap.exe` and could not
   be reproduced afterwards; installs are now atomic so a stall cannot leave a broken model.
 
@@ -112,6 +121,5 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -Python <py
 - Still to confirm by eye on real Ubuntu (needs the user, not scriptable without input injection):
   the window really stays above other apps, 90% opacity is visible, dock icon matches the
   `hushcap desktop` entry.
-- Packaging candidates: PyInstaller onedir tarball and/or AppImage built on the oldest supported
-  Ubuntu LTS (glibc compatibility); a `.desktop` entry + icon (`src/hushcap/assets/hushcap.png`).
-  Re-run the license collection for the Linux bundle (system libs differ from Windows).
+- Packaging decision (maintainer): a .deb for Ubuntu 22.04 and newer, built in an Ubuntu 22.04
+  container. AppImage was not chosen.
